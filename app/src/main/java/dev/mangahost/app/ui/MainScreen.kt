@@ -1,6 +1,7 @@
 package dev.mangahost.app.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -36,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -388,17 +390,45 @@ private fun LogPane(modifier: Modifier = Modifier) {
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                items(shownLogs) { entry ->
-                    MiuixText(
-                        text = entry.line,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
-                    )
+                // ★ key = entry.id：同一条日志不会因列表增长被重建 → 淡入只播一次
+                items(shownLogs, key = { it.id }) { entry ->
+                    LogLine(entry)
                 }
             }
         }
     }
+}
+
+/**
+ * 单条日志：首次出现时淡入（alpha 0 → 1），并轻微上移落位。
+ *
+ * 用 `entry.id` 作 key（LazyColumn key 也是它），所以：
+ *  - 新日志 → 新建 item → 播一次淡入；
+ *  - 旧日志 → 复用 item，不再重播（不会整屏闪）。
+ */
+@Composable
+private fun LogLine(entry: dev.mangahost.app.core.AppLog.Entry) {
+    val alpha = remember { Animatable(0f) }
+    val rise = remember { Animatable(8f) }
+    LaunchedEffect(entry.id) {
+        launch {
+            alpha.animateTo(1f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
+        }
+        launch {
+            rise.animateTo(0f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
+        }
+    }
+    MiuixText(
+        text = entry.line,
+        fontSize = 10.sp,
+        fontFamily = FontFamily.Monospace,
+        color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
+        modifier = Modifier
+            .graphicsLayer {
+                this.alpha = alpha.value
+                translationY = rise.value
+            },
+    )
 }
 
 /** 把全部日志复制到系统剪贴板（导出）。 */

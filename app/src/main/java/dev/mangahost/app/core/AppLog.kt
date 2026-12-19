@@ -17,12 +17,13 @@ object AppLog {
     private const val TAG = "MangaHostLog"
     private const val MAX_ENTRIES = 2000
 
-    /** 单条日志。 */
+    /** 单条日志。id 单调递增，用作 LazyColumn key 与「淡入只播一次」的判据。 */
     data class Entry(
         val time: String,
         val level: String,
         val tag: String,
         val message: String,
+        val id: Long = 0L,
     ) {
         /** 单行文本（UI 直接用）。 */
         val line: String get() = "$time $level/$tag: $message"
@@ -39,6 +40,7 @@ object AppLog {
     var onNewEntry: ((Entry) -> Unit)? = null
 
     private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    private val seq = java.util.concurrent.atomic.AtomicLong(0L)
 
     fun init(fileDir: File) {
         logFile = File(fileDir, "mangahost.log")
@@ -51,7 +53,7 @@ object AppLog {
     fun d(tag: String, message: String) = add("D", tag, message)
 
     private fun add(level: String, tag: String, message: String) {
-        val entry = Entry(timeFmt.format(Date()), level, tag, message)
+        val entry = Entry(timeFmt.format(Date()), level, tag, message, seq.incrementAndGet())
         synchronized(lock) {
             queue.addLast(entry)
             while (queue.size > MAX_ENTRIES) queue.removeFirst()
