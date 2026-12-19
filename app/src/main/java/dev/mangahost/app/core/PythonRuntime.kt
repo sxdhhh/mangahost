@@ -1,0 +1,202 @@
+package dev.mangahost.app.core
+
+import android.content.Context
+import android.util.Log
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipInputStream
+
+/**
+ * 内置 Python 运行时 —— 运行 bandcomic 的 7 个 Python 仓库（Flask 服务）。
+ *
+ * 来源：Termux aarch64 包（python 3.14.10 + 依赖链，离线下载进 APK）。
+ *
+ * 布局：
+ *  - jniLibs：python 二进制（改名 libpython3.14bin.so）+ 全部依赖 .so
+ *      （Termux 的 lib 有 SONAME 带版本号，改为 libxxxNV.so 并 patchelf 对齐）
+ *  - assets/pyroot.zip：stdlib（lib/python3.14）+ share（证书）
+ *      + site-packages（Pillow 等）
+ *  - 运行时解压到 filesDir/pyroot/
+ *
+ * 启动方式与 [NodeRuntime] 同源：
+ *  直接 exec nativeLibraryDir 里的二进制（W^X 下只有那里可执行）
+ *  - PYTHONHOME 指向解压的 stdlib 根
+ *  - LD_LIBRARY_PATH = nativeLibraryDir : /system/lib64
+ *  - 入口：仓库的 index.py（Flask `app.run`）
+ */
+object PythonRuntime {
+    private const val TAG = "PythonRuntime"
+    const val DEFAULT_PORT = 8890
+
+    @Volatile
+    var port: Int = DEFAULT_PORT
+        private set
+
+    @Volatile
+    private var process: Process? = null
+
+    @Volatile
+    var workDir: File? = null
+        private set
+
+    val isRunning: Boolean
+        get() = process?.let { runCatching { it.isAlive }.getOrDefault(false) } ?: false
+
+    /** stdlib 解压目录（filesDir/pyroot）。 */
+    fun rootDir(ctx: Context): File = File(ctx.filesDir, "pyroot")
+
+    /** 解压 assets/pyroot.zip → filesDir/pyroot（只做一次）。 */
+    fun ensureRoot(ctx: Context): File? {
+        val dest = rootDir(ctx)
+        if (File(dest, "lib/python3.14/os.py").exists()) return dest
+        return runCatching {
+            if (dest.exists()) dest.deleteRecursively()
+            dest.mkdirs()
+            ctx.assets.open("pyroot.zip").use { ain ->
+                ZipInputStream(ain).use { zin ->
+                    var e = zin.nextEntry
+                    val root = dest.canonicalPath
+                    while (e != null) {
+                        val out = File(dest, e.name)
+                        if (out.canonicalPath.startsWith(root)) {
+                            if (e.isDirectory) out.mkdirs()
+                            else {
+                                out.parentFile?.mkdirs()
+                                out.outputStream().use { zin.copyTo(it) }
+                            }
+                        }
+                        e = zin.nextEntry
+                    }
+                }
+            }
+            AppLog.i(TAG, "Python stdlib 已解压：${dest.absolutePath}")
+            dest
+        }.getOrElse {
+            AppLog.e(TAG, "Python stdlib 解压失败：${it.message}", it)
+            null
+        }
+    }
+
+    private fun nativeLibDir(ctx: Context): String = ctx.applicationInfo.nativeLibraryDir
+
+    private fun pyExe(ctx: Context): File = File(nativeLibDir(ctx), "libpython3.14bin.so")
+
+    private fun pickFreePort(): Int {
+        var p = DEFAULT_PORT
+        while (p < DEFAULT_PORT + 40) {
+            val ok = runCatching {
+                java.net.ServerSocket().use { s ->
+                    s.bind(java.net.InetSocketAddress("127.0.0.1", p)); true
+                }
+            }.getOrDefault(false)
+            if (ok) return p
+            p++
+        }
+        return DEFAULT_PORT
+    }
+
+    /**
+     * 启动 Python 服务。
+     * @param repoDir 仓库目录（含 index.py）
+     * @param entry   python 入口文件（相对 repoDir）
+     */
+    fun start(ctx: Context, repoDir: File, entry: String = "index.py",
+              env: Map<String, String> = emptyMap()): Boolean {
+        if (isRunning) return true
+        val root = ensureRoot(ctx) ?: return false
+        val exe = pyExe(ctx)
+        if (!exe.exists()) {
+            AppLog.e(TAG, "找不到 python 可执行文件：${exe.absolutePath}")
+            return false
+        }
+        val entryFile = File(repoDir, entry)
+        if (!entryFile.exists()) {
+            AppLog.e(TAG, "找不到入口：${entryFile.absolutePath}")
+            return false
+        }
+        val chosen = pickFreePort()
+        port = chosen
+        workDir = repoDir
+        return runCatching {
+            val pb = ProcessBuilder(exe.absolutePath, entryFile.absolutePath)
+            pb.directory(repoDir)
+            pb.environment().apply {
+                put("LD_LIBRARY_PATH", nativeLibDir(ctx) + ":/system/lib64")
+                put("PYTHONHOME", root.absolutePath)
+                put("PYTHONPATH", root.absolutePath + "/lib/python3.14:" +
+                        root.absolutePath + "/lib/python3.14/site-packages")
+                put("PATH", nativeLibDir(ctx) + ":/system/bin")
+                put("TMPDIR", File(ctx.cacheDir, "tmp").apply { mkdirs() }.absolutePath)
+                put("PORT", chosen.toString())
+                put("PYTHONDONTWRITEBYTECODE", "1")
+                put("PYTHONUNBUFFERED", "1")
+                // Android 上 locale 只有 C/UTF-8
+                put("LANG", "en_US.UTF-8")
+                for ((k, v) in env) put(k, v)
+            }
+            pb.redirectErrorStream(true)
+            val p = pb.start()
+            process = p
+            Thread {
+                runCatching {
+                    p.inputStream.bufferedReader().forEachLine { line ->
+                        Log.i(TAG, line)
+                        AppLog.i(TAG, line)
+                    }
+                }
+            }.apply { isDaemon = true; name = "py-stdout" }.start()
+            Thread {
+                runCatching {
+                    val code = p.waitFor()
+                    AppLog.w(TAG, "内置 python 已退出：exitCode=$code")
+                }
+            }.apply { isDaemon = true; name = "py-wait" }.start()
+            AppLog.i(TAG, "内置 python 已启动：port=$chosen dir=${repoDir.absolutePath}")
+            true
+        }.getOrElse {
+            AppLog.e(TAG, "启动内置 python 失败：${it.message}", it)
+            false
+        }
+    }
+
+    fun stop() {
+        val p = process ?: return
+        process = null
+        runCatching {
+            p.destroy()
+            if (!waitFor(p, 3, TimeUnit.SECONDS)) p.destroyForcibly()
+        }
+        AppLog.i(TAG, "内置 python 已停止")
+    }
+
+    /** 等就绪：探 /config 或 /health（200 即就绪）。 */
+    fun awaitReady(timeoutMs: Long = 40_000, probePath: String = "/"): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var last = -1
+        while (System.currentTimeMillis() < deadline) {
+            if (!isRunning) {
+                AppLog.e(TAG, "等待就绪期间 python 进程已退出")
+                return false
+            }
+            last = probe(probePath)
+            if (last in 200..399) return true
+            runCatching { Thread.sleep(500) }
+        }
+        AppLog.e(TAG, "等待就绪超时（${timeoutMs}ms），最后返回=$last")
+        return false
+    }
+
+    private fun probe(path: String): Int = runCatching {
+        val conn = (URL("http://127.0.0.1:$port$path").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 1500
+            readTimeout = 2500
+            requestMethod = "GET"
+        }
+        try { conn.responseCode } finally { conn.disconnect() }
+    }.getOrDefault(-1)
+
+    private fun waitFor(p: Process, t: Long, unit: TimeUnit): Boolean =
+        runCatching { p.waitFor(t, unit) }.getOrDefault(false)
+}

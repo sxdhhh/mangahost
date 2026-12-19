@@ -11,25 +11,26 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * 宿主总编排：按所选仓库启动服务。
+ * 宿主总编排：按所选仓库启动对应服务。
  *
  * 用户要求：
- *  - 「做好管理和检测是否已经拉取，拉取了就不重复拉，直接启动服务」
+ *  - 「作者的每个仓库应该都可以（拉）」
+ *  - 「检测是否已经拉取，拉取了就不重复拉，直接启动服务」
  *  - 「选哪个仓库就启动那个」
+ *
+ * 两类仓库：
+ *  - node（RESTful-venera-source）：内置 Node 跑 dist/server.js
+ *  - python（其余 7 个 bandcomic 仓库）：内置 Python（Termux 3.14）跑 index.py
  *
  * 流程：
  * ```
  * 选 repoId
- *   → RepoFetcher.ensure(ctx, repoId)   （已拉取则直接返回，不联网）
- *   → 解析入口（node: server.js / index.js；python: 仅标记）
- *   → NodeRuntime.start(工作目录)
- *   → awaitReady
- *   → TunnelManager.start（Cloudflare 隧道）
- *   → Ready(port, localUrl, publicUrl)
+ *   → RepoFetcher.ensure(ctx, repoId)    已拉取则直接返回本地目录（不联网）
+ *   → node  → NodeRuntime.start(...)   → awaitReady("/config")
+ *   → python → PythonRuntime.start(...) → awaitReady("/")
+ *   → TunnelManager.start(port)
+ *   → Ready(repoId, port, localUrl, publicUrl)
  * ```
- *
- * 当前状态：只有 venera-source（node）可运行；7 个 python 仓库能拉取
- * 但内置没有 Python 运行时，状态标注「已拉取（需 Python）」，不启动。
  */
 object HostOrchestrator {
     private const val TAG = "Host"
@@ -48,7 +49,7 @@ object HostOrchestrator {
             val localUrl: String,
             val publicUrl: String?,
         ) : State
-        /** 已拉取但不能运行（如 python 仓库）。 */
+        /** 已拉取但当前无法运行（例如缺入口/缺依赖）。 */
         data class FetchedOnly(val repoId: String, val reason: String) : State
         data class Failed(val message: String) : State
     }
@@ -67,7 +68,7 @@ object HostOrchestrator {
         if (mode == SourceMode.OFFICIAL) OFFICIAL_SOURCES else MIRROR_SOURCES
 
     /**
-     * 一键：拉取（如需）→ 启动。
+     * 一键：拉取（如需）→ 启动所选仓库对应的服务。
      * @param repoId 所选仓库
      * @param mode   官方源 / 镜像源（同时影响拉取是否走镜像）
      */
@@ -78,96 +79,104 @@ object HostOrchestrator {
             state = State.Failed("未知仓库：$repoId")
             return
         }
-        AppLog.i(TAG, "开始：${info.id}（${info.title}），模式=${mode.label}")
+        AppLog.i(TAG, "开始：${info.id}（${info.title}），${info.language}，模式=${mode.label}")
+        stopRuntimes()
         scope.launch {
             try {
-                // ① 拉取（幂等：已拉取直接返回）
+                // ① 拉取（幂等：已拉取直接返回本地目录，不联网）
                 state = State.Fetching(repoId)
-                val dir = if (info.runnable) {
-                    // venera-source：优先用「已拉取的仓库」；如果没有，则用内置 vhost 兜底
-                    val fetched = RepoFetcher.ensure(ctx, repoId, mirror = mode.mirror)
-                    if (fetched != null && File(fetched, "dist/server.js").exists()) {
-                        fetched
-                    } else {
-                        // 内置 vhost（assets/vhost.zip，去 sharp 精简版）
-                        if (!Workspace.ensureReady(ctx)) {
-                            state = State.Failed("内置工作区解压失败")
-                            return@launch
-                        }
-                        Workspace.dir(ctx)
-                    }
-                } else {
-                    // python 仓库：只能拉取存档
-                    val fetched = RepoFetcher.ensure(ctx, repoId, mirror = mode.mirror)
-                    if (fetched == null) {
-                        state = State.Failed("拉取失败：$repoId")
+                val fetched = RepoFetcher.ensure(ctx, repoId, mirror = mode.mirror)
+                if (fetched == null) {
+                    state = State.Failed("拉取失败：$repoId")
+                    return@launch
+                }
+                AppLog.i(TAG, "仓库就绪：${fetched.absolutePath}")
+
+                // ② 按语言选运行时
+                state = State.Starting(repoId)
+                when (info.language) {
+                    "node" -> startNode(ctx, info, fetched, mode)
+                    "python" -> startPython(ctx, info, fetched)
+                    else -> {
+                        state = State.FetchedOnly(repoId, "不支持的仓库类型：${info.language}")
                         return@launch
                     }
-                    state = State.FetchedOnly(
-                        repoId,
-                        "已拉取到 ${fetched.absolutePath}（内置无 Python 运行时，需外部启动）",
-                    )
-                    AppLog.i(TAG, "已拉取（python 仓库，不启动）：$repoId")
-                    return@launch
                 }
-
-                // ② 启动 Node（venera-source）
-                state = State.Starting(repoId)
-                AppLog.i(TAG, "启动内置 Node…（workdir=${dir.absolutePath}）")
-                val env = mutableMapOf(
-                    "ENABLED_SOURCES" to enabledSources(mode),
-                    "LEGACY_SOURCE_KEYS" to "1",
-                )
-                // 如果有 venera 源文件目录（sources/），优先用内置构建里的
-                val sourcesDir = File(dir, "sources")
-                if (!sourcesDir.exists() || sourcesDir.listFiles()?.isEmpty() != false) {
-                    // 尝试拉官方源文件（已存在则不重复下载）
-                    RepoFetcher.fetchSources(ctx, sourcesDir, mirror = mode.mirror)
-                }
-
-                // server 入口：dist/server.js 或 server.js
-                val serverEntry = when {
-                    File(dir, "server.js").exists() -> File(dir, "server.js")
-                    File(dir, "dist/server.js").exists() -> File(dir, "dist/server.js")
-                    else -> null
-                }
-                if (serverEntry == null) {
-                    state = State.Failed("找不到 server.js（$dir）")
-                    return@launch
-                }
-
-                // NodeRuntime.start 期望目录里含 server.js；若入口在 dist，则调整
-                val workDir = serverEntry.parentFile ?: dir
-                if (!NodeRuntime.start(ctx, workDir, env)) {
-                    state = State.Failed("内置 Node 启动失败")
-                    return@launch
-                }
-
-                // ③ 等就绪
-                AppLog.i(TAG, "等待服务就绪…")
-                if (!NodeRuntime.awaitReady()) {
-                    state = State.Failed("服务未就绪（超时）")
-                    return@launch
-                }
-                val localUrl = "http://127.0.0.1:${NodeRuntime.port}"
-                AppLog.i(TAG, "本机服务就绪：$localUrl")
-
-                // ④ 起隧道
-                var publicUrl: String? = null
-                if (TunnelManager.available(ctx)) {
-                    AppLog.i(TAG, "启动 Cloudflare 隧道…")
-                    publicUrl = TunnelManager.start(ctx, NodeRuntime.port)
-                } else {
-                    AppLog.w(TAG, "cloudflared 不可用，跳过隧道")
-                }
-
-                state = State.Ready(repoId, NodeRuntime.port, localUrl, publicUrl)
-                AppLog.i(TAG, "完成：本机 $localUrl / 公网 ${publicUrl ?: "无"}")
             } catch (t: Throwable) {
                 AppLog.e(TAG, "异常：${t.message}", t)
                 state = State.Failed(t.message ?: "未知错误")
             }
         }
+    }
+
+    private suspend fun startNode(ctx: Context, info: RepoInfo, dir: File, mode: SourceMode) {
+        // 入口：dist/server.js → server.js
+        val workDir = when {
+            File(dir, "dist/server.js").exists() -> dir
+            File(dir, "server.js").exists() -> dir
+            else -> null
+        }
+        if (workDir == null) {
+            state = State.FetchedOnly(info.id, "找不到 server.js（${dir.absolutePath}）")
+            return
+        }
+        val env = mutableMapOf(
+            "ENABLED_SOURCES" to enabledSources(mode),
+            "LEGACY_SOURCE_KEYS" to "1",
+        )
+        // venera 的源文件（sources/ 目录）；已存在则不重复下载
+        val sourcesDir = File(workDir, "sources")
+        if (!sourcesDir.exists() || sourcesDir.listFiles()?.isEmpty() != false) {
+            RepoFetcher.fetchSources(ctx, sourcesDir, mirror = mode.mirror)
+        }
+        if (!NodeRuntime.start(ctx, workDir, env)) {
+            state = State.Failed("内置 Node 启动失败")
+            return
+        }
+        AppLog.i(TAG, "等待 Node 服务就绪…")
+        if (!NodeRuntime.awaitReady()) {
+            state = State.Failed("Node 服务未就绪（超时）")
+            return
+        }
+        finishReady(ctx, info.id, NodeRuntime.port)
+    }
+
+    private suspend fun startPython(ctx: Context, info: RepoInfo, dir: File) {
+        // 入口：index.py（Flask app 定义在 cloud-functions/backend.py）
+        val entry = when {
+            File(dir, "index.py").exists() -> "index.py"
+            File(dir, "cloud-functions/backend.py").exists() -> "cloud-functions/backend.py"
+            else -> null
+        }
+        if (entry == null) {
+            state = State.FetchedOnly(info.id, "找不到 index.py（${dir.absolutePath}）")
+            return
+        }
+        AppLog.i(TAG, "启动内置 Python…（${dir.absolutePath}/$entry）")
+        if (!PythonRuntime.start(ctx, dir, entry)) {
+            state = State.Failed("内置 Python 启动失败")
+            return
+        }
+        AppLog.i(TAG, "等待 Python 服务就绪…")
+        if (!PythonRuntime.awaitReady(probePath = "/")) {
+            state = State.Failed("Python 服务未就绪（超时）")
+            return
+        }
+        finishReady(ctx, info.id, PythonRuntime.port)
+    }
+
+    private suspend fun finishReady(ctx: Context, repoId: String, port: Int) {
+        val localUrl = "http://127.0.0.1:$port"
+        AppLog.i(TAG, "本机服务就绪：$localUrl")
+        var publicUrl: String? = null
+        if (TunnelManager.available(ctx)) {
+            AppLog.i(TAG, "启动 Cloudflare 隧道…")
+            publicUrl = TunnelManager.start(ctx, port)
+        } else {
+            AppLog.w(TAG, "cloudflared 不可用，跳过隧道")
+        }
+        state = State.Ready(repoId, port, localUrl, publicUrl)
+        AppLog.i(TAG, "完成：本机 $localUrl / 公网 ${publicUrl ?: "无"}")
     }
 
     /** 仅拉取（不启动）。 */
@@ -185,10 +194,15 @@ object HostOrchestrator {
         }
     }
 
+    private fun stopRuntimes() {
+        runCatching { NodeRuntime.stop() }
+        runCatching { PythonRuntime.stop() }
+        runCatching { TunnelManager.stop() }
+    }
+
     fun stop() {
         scope.launch {
-            TunnelManager.stop()
-            NodeRuntime.stop()
+            stopRuntimes()
             state = State.Idle
         }
     }

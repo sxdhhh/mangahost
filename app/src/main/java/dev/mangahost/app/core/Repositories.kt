@@ -8,11 +8,9 @@ package dev.mangahost.app.core
  *
  * 技术栈：
  *  - RESTful-venera-source   JavaScript（Node，Fastify）→ 内置 Node 可直接跑
- *  - 其余 7 个               Python（Flask，index.py + requirements.txt）
- *                            → 内置没有 Python 运行时，只能「拉取存档」，不能跑
- *                            （界面标注「仅拉取」）
+ *  - 其余 7 个               Python（Flask，index.py）→ App 内置 Python 3.14 启动
  *
- * `runnable`：是否能在本 App 内置 Node 里直接启动。
+ * `runnable`：是否能在本 App 内置运行时里直接启动（现在全部为 true）。
  */
 data class RepoInfo(
     val id: String,          // 仓库名（bandcomic 下）
@@ -38,57 +36,57 @@ object Repositories {
             id = "RESTful-jmcomic-api",
             title = "JMComic",
             language = "python",
-            runnable = false,
+            runnable = true,
             sourceKey = "jmcomic",
-            desc = "JMComic API（Flask，需 Python）",
+            desc = "JMComic API（Flask，内置 Python）",
         ),
         RepoInfo(
             id = "RESTful-mangadex-api",
             title = "MangaDex",
             language = "python",
-            runnable = false,
+            runnable = true,
             sourceKey = "mangadex",
-            desc = "MangaDex API（Flask，需 Python）",
+            desc = "MangaDex API（Flask，内置 Python）",
         ),
         RepoInfo(
             id = "RESTful-copymanga-api",
             title = "拷贝漫画",
             language = "python",
-            runnable = false,
+            runnable = true,
             sourceKey = "copymanga",
-            desc = "拷贝漫画 API（Flask，需 Python）",
+            desc = "拷贝漫画 API（Flask，内置 Python）",
         ),
         RepoInfo(
             id = "RESTful-bilibili-manga-api",
             title = "哔哩哔哩漫画",
             language = "python",
-            runnable = false,
+            runnable = true,
             sourceKey = "bilibili",
-            desc = "B 站漫画 API（Flask，需 Python）",
+            desc = "B 站漫画 API（Flask，内置 Python）",
         ),
         RepoInfo(
             id = "RESTful-kuaikan-manga-api",
             title = "快看漫画",
             language = "python",
-            runnable = false,
+            runnable = true,
             sourceKey = "kuaikan",
-            desc = "快看漫画 API（Flask，需 Python）",
+            desc = "快看漫画 API（Flask，内置 Python）",
         ),
         RepoInfo(
             id = "RESTful-QQComic-api",
             title = "腾讯动漫",
             language = "python",
-            runnable = false,
+            runnable = true,
             sourceKey = "qqcomic",
-            desc = "腾讯动漫 API（Flask，需 Python）",
+            desc = "腾讯动漫 API（Flask，内置 Python）",
         ),
         RepoInfo(
             id = "RESTful-ehentai-api",
             title = "E-Hentai",
             language = "python",
-            runnable = false,
+            runnable = true,
             sourceKey = "ehentai",
-            desc = "E-Hentai API（Flask，需 Python）",
+            desc = "E-Hentai API（Flask，内置 Python）",
         ),
     )
 
