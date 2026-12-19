@@ -6,7 +6,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateValue
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -219,7 +219,8 @@ fun MainScreen(modifier: Modifier = Modifier) {
 
         // ★ 启动 icon 动画：忙碌时 Refresh 图标无限旋转（原来只是静态换图标，看不出在动）
         val spin = rememberInfiniteTransition(label = "startSpin")
-        val spinDeg by spin.animateValue(
+        // ★ 用 animateFloat（animateValue 需要 typeConverter，且类型推断会失败）
+        val spinDeg by spin.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
