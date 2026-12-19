@@ -142,8 +142,23 @@ object PythonRuntime {
         val chosen = pickFreePort()
         port = chosen
         workDir = repoDir
+
+        // bootstrap：把仓库目录与 cloud-functions 加进 sys.path，导入 backend.app，
+        // 再显式 app.run(host=127.0.0.1, port=$PORT)。
+        // （仓库的 app.run 只写在 `if __name__ == "__main__"` 里，被 import 时不执行）
+        val bootstrap = buildString {
+            append("import os, sys; ")
+            append("d = os.environ['REPO_DIR']; ")
+            append("sys.path.insert(0, d); ")
+            append("sys.path.insert(0, os.path.join(d, 'cloud-functions')); ")
+            append("os.chdir(d); ")
+            append("from backend import app; ")
+            append("app.run(host='127.0.0.1', port=int(os.environ['PORT']), ")
+            append("threaded=True, use_reloader=False)")
+        }
+
         return runCatching {
-            val pb = ProcessBuilder(exe.absolutePath, entryFile.absolutePath)
+            val pb = ProcessBuilder(exe.absolutePath, "-c", bootstrap)
             pb.directory(repoDir)
             pb.environment().apply {
                 put("LD_LIBRARY_PATH", nativeLibDir(ctx) + ":/system/lib64")
@@ -153,6 +168,7 @@ object PythonRuntime {
                 put("PATH", nativeLibDir(ctx) + ":/system/bin")
                 put("TMPDIR", File(ctx.cacheDir, "tmp").apply { mkdirs() }.absolutePath)
                 put("PORT", chosen.toString())
+                put("REPO_DIR", repoDir.absolutePath)
                 put("PYTHONDONTWRITEBYTECODE", "1")
                 put("PYTHONUNBUFFERED", "1")
                 // Android 上 locale 只有 C/UTF-8
@@ -204,7 +220,10 @@ object PythonRuntime {
                 return false
             }
             last = probe(probePath)
-            if (last in 200..399) return true
+            // ★ 2026-12-20：这些 Flask 源没有 `/` 路由 → 探 `/` 返回 404，旧判定
+            // （200..399）永远不成立 → 明明已监听却等满 40s 报超时。
+            // 只要拿到 HTTP 响应（含 404/405）就算端口已 listen。
+            if (last in 200..499) return true
             runCatching { Thread.sleep(500) }
         }
         AppLog.e(TAG, "等待就绪超时（${timeoutMs}ms），最后返回=$last")
