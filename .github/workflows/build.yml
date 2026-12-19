@@ -1,0 +1,70 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      # 稳定包名是 `platforms;android-37.0`（canary 通道），
+      # 直接 `sdkmanager "platforms;android-37"` 会报 Failed to find package。
+      - name: Install Android SDK platform 37
+        run: |
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "::warning::sdkmanager 不在预期路径，跳过（由 Gradle 自己报缺 platform）"
+            exit 0
+          fi
+          set +e
+          yes | "$SDKMANAGER" --install "platforms;android-37" > /dev/null 2>&1
+          if [ $? -ne 0 ]; then
+            echo "稳定通道没有 android-37，改试 canary 通道的 android-37.0"
+            yes | "$SDKMANAGER" --channel=3 --install "platforms;android-37.0" > /dev/null 2>&1
+          fi
+          yes | "$SDKMANAGER" --install "build-tools;37.0.0" > /dev/null 2>&1
+          set -e
+          echo "当前已装 platforms:"
+          ls "$ANDROID_SDK_ROOT/platforms" 2>/dev/null || true
+          echo "当前已装 build-tools:"
+          ls "$ANDROID_SDK_ROOT/build-tools" 2>/dev/null || true
+
+      - name: Write local.properties
+        run: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mangahost-debug
+          path: app/build/outputs/apk/debug/*.apk
+
+      - name: Create Release
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: MangaHost v${{ github.run_number }}
+          files: app/build/outputs/apk/debug/*.apk
+          generate_release_notes: true
