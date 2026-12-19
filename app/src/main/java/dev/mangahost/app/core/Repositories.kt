@@ -19,6 +19,7 @@ data class RepoInfo(
     val runnable: Boolean,   // 能否内置运行时启动
     val sourceKey: String?,  // 对应的 venera 源 key（venera-source 用它聚合）
     val desc: String,
+    val branch: String = "main",  // 默认分支（mangadex 是 master，其余是 main）
 )
 
 object Repositories {
@@ -47,6 +48,7 @@ object Repositories {
             runnable = true,
             sourceKey = "mangadex",
             desc = "MangaDex API（Flask，内置 Python）",
+            branch = "master",   // ★ 这个仓库的默认分支是 master（其余是 main）
         ),
         RepoInfo(
             id = "RESTful-copymanga-api",

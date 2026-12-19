@@ -90,9 +90,13 @@ fun MainScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    // 丝滑滚动
+    // 丝滑滚动（双引擎：揭示节奏 + 弹簧跟随）
+    // 返回「已揭示条数」→ 用它 slice logs，避免一次性把新日志全塞进列表。
     val listState = rememberLazyListState()
-    AutoFollowScrollLazy(lazyState = listState, itemCount = logs.size)
+    val revealed = AutoFollowScrollLazy(lazyState = listState, itemCount = logs.size)
+    val shownLogs = remember(logs, revealed) {
+        if (revealed >= logs.size) logs else logs.take(revealed)
+    }
 
     Column(
         modifier = modifier
@@ -268,23 +272,56 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 .weight(1f),
             colors = CardDefaults.defaultColors(),
         ) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                items(logs) { entry ->
+            Column(Modifier.fillMaxSize()) {
+                // 日志工具条：导出到剪贴板（用户要求）
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 6.dp, top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     MiuixText(
-                        text = entry.line,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
+                        text = "日志（${logs.size}）",
+                        fontSize = 11.sp,
                         color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
                     )
+                    TextButton(
+                        text = "导出日志",
+                        onClick = { copyLogsToClipboard(context, logs) },
+                    )
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    items(shownLogs) { entry ->
+                        MiuixText(
+                            text = entry.line,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+/** 把全部日志复制到系统剪贴板（导出）。 */
+private fun copyLogsToClipboard(context: android.content.Context, logs: List<AppLog.Entry>) {
+    runCatching {
+        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                as android.content.ClipboardManager
+        val text = logs.joinToString("\n") { it.line }
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("mangahost-log", text))
+        AppLog.i("UI", "日志已复制到剪贴板（${logs.size} 条）")
+    }.onFailure {
+        AppLog.w("UI", "复制日志失败：${it.message}")
     }
 }
 

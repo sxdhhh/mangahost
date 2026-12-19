@@ -110,15 +110,23 @@ object HostOrchestrator {
     }
 
     private suspend fun startNode(ctx: Context, info: RepoInfo, dir: File, mode: SourceMode) {
-        // 入口：dist/server.js → server.js
-        val workDir = when {
-            File(dir, "dist/server.js").exists() -> dir
-            File(dir, "server.js").exists() -> dir
-            else -> null
-        }
-        if (workDir == null) {
-            state = State.FetchedOnly(info.id, "找不到 server.js（${dir.absolutePath}）")
-            return
+        // 入口：优先用「已拉取的仓库」—— 但 GitHub 上的 venera-source 仓库
+        // 既没有 dist/（需要 tsc 编译）也没有 node_modules，
+        // 所以拉取的副本通常不可直接运行 → 回退到内置 vhost.zip（已带
+        // dist + node_modules + sources，去 sharp 的精简构建）。
+        val fetchedRunnable = File(dir, "dist/server.js").exists() &&
+                File(dir, "node_modules").exists()
+        val workDir: File
+        if (fetchedRunnable) {
+            workDir = dir
+            AppLog.i(TAG, "使用已拉取的 venera-source（含 dist + node_modules）")
+        } else {
+            AppLog.i(TAG, "拉取的仓库缺 dist/node_modules → 使用内置 vhost.zip")
+            if (!Workspace.ensureReady(ctx)) {
+                state = State.Failed("内置工作区解压失败")
+                return
+            }
+            workDir = Workspace.dir(ctx)
         }
         val env = mutableMapOf(
             "ENABLED_SOURCES" to enabledSources(mode),
