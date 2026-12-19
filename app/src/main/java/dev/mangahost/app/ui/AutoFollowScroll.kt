@@ -102,10 +102,15 @@ fun AutoFollowScrollLazy(
     // ② 常驻双引擎：揭示 + 跟随，一个协程，永不 cancel（key 只含 lazyState）。
     // ★ itemCount 必须经 rememberUpdatedState：LaunchedEffect(lazyState) 的 lambda
     //   在首次组合时捕获参数值，不随重组更新 → 引擎会一直用旧的 itemCount。
-    val latestCount by rememberUpdatedState(itemCount)
+    // ★★ 2026-12-19 再修（用户截图：日志（22）但只显示 1 行）：
+    //   `latestCount` 只用在 target 上，而 `revealed = (revealed + add).coerceAtMost(itemCount)`
+    //   和 `return revealed.coerceAtMost(itemCount)` 用的还是**捕获的旧 itemCount**。
+    //   首次组合时日志只有 1 条（「mangahost 启动」）→ 永远 coerceAtMost(1) → 只显示 1 行。
+    //   现在统一用 latestCountState.value（实时值）。
+    val latestCountState = rememberUpdatedState(itemCount)
     LaunchedEffect(lazyState) {
         while (true) {
-            val target = latestCount
+            val target = latestCountState.value
             var step = 0f
             var add = 0
             withFrameNanos { now ->
@@ -149,7 +154,8 @@ fun AutoFollowScrollLazy(
                 }
             }
             if (add > 0) {
-                revealed = (revealed + add).coerceAtMost(itemCount)
+                // ★ 同样必须用 latestCountState.value（实时条数），不能用捕获的 itemCount
+                revealed = (revealed + add).coerceAtMost(latestCountState.value)
             }
             if (step >= MIN_STEP) {
                 selfScroll.on = true

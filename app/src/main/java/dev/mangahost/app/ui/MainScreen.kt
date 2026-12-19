@@ -1,5 +1,14 @@
 package dev.mangahost.app.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateValue
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -50,6 +61,7 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.icon.extended.Ok
+import top.yukonga.miuix.kmp.icon.extended.Pause
 import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -104,14 +116,17 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     for (r in Repositories.ALL) {
                         val isFetched = fetched.any { it.id == r.id }
                         val isSelected = selectedRepo == r.id
+                        // 选中底色平滑过渡（原来瞬间硬切，没有反馈动画）
+                        val rowBg by animateColorAsState(
+                            targetValue = if (isSelected) MiuixTheme.colorScheme.primaryContainer else Color.Transparent,
+                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                            label = "repoRowBg",
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isSelected) MiuixTheme.colorScheme.primaryContainer
-                                    else Color.Transparent
-                                )
+                                .background(rowBg)
                                 .clickable { selectedRepo = r.id }
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -195,32 +210,98 @@ fun MainScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        // ---- 3) 一键起服务 ----
+        // ---- 3) 启动 / 停止 ----
         val busy = HostOrchestrator.state is HostOrchestrator.State.Fetching ||
             HostOrchestrator.state is HostOrchestrator.State.Starting
-        Button(
-            onClick = {
-                HostOrchestrator.startOneClick(context, selectedRepo, sourceMode)
-                fetchedVersion++
-            },
+        val running = HostOrchestrator.state is HostOrchestrator.State.Ready
+
+        // ★ 启动 icon 动画：忙碌时 Refresh 图标无限旋转（原来只是静态换图标，看不出在动）
+        val spin = rememberInfiniteTransition(label = "startSpin")
+        val spinDeg by spin.animateValue(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 700, easing = LinearEasing),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
+            ),
+            label = "spinDeg",
+        )
+        // 按钮底色随「启动 / 停止」平滑过渡
+        val actionBg by animateColorAsState(
+            targetValue = if (running) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.primary,
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            label = "actionBg",
+        )
+        // 图标切换（Play ↔ Pause）缩放过渡
+        val iconScale by animateFloatAsState(
+            targetValue = if (busy) 0.82f else 1f,
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            label = "iconScale",
+        )
+
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            enabled = !busy,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(
-                imageVector = if (busy) MiuixIcons.Regular.Refresh else MiuixIcons.Regular.Play,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            MiuixText(
-                text = if (busy) "处理中…" else "一键起服务",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-            )
+            Button(
+                onClick = {
+                    HostOrchestrator.startOneClick(context, selectedRepo, sourceMode)
+                    fetchedVersion++
+                },
+                modifier = Modifier.weight(1f),
+                enabled = !busy && !running,
+                colors = ButtonDefaults.buttonColors(
+                    color = actionBg,
+                    contentColor = MiuixTheme.colorScheme.onPrimary,
+                ),
+            ) {
+                Icon(
+                    imageVector = if (busy) MiuixIcons.Regular.Refresh else MiuixIcons.Regular.Play,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer { scaleX = iconScale; scaleY = iconScale }
+                        .then(if (busy) Modifier.rotate(spinDeg) else Modifier),
+                )
+                Spacer(Modifier.width(6.dp))
+                MiuixText(
+                    text = if (busy) "处理中…" else "一键起服务",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+
+            // ★ 停止键：原来只有启动没有停止（用户 2026-12-19 指出）
+            Button(
+                onClick = { HostOrchestrator.stop() },
+                modifier = Modifier.weight(1f),
+                enabled = running || busy,
+                colors = ButtonDefaults.buttonColors(
+                    color = MiuixTheme.colorScheme.secondaryContainer,
+                    contentColor = MiuixTheme.colorScheme.onSecondaryContainer,
+                ),
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Regular.Pause,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                MiuixText(
+                    text = "停止服务",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
 
-        // ---- 4) 状态 ----
-        when (val s = HostOrchestrator.state) {
+        // ---- 4) 状态（高度变化平滑过渡） ----
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
+        ) {
+            when (val s = HostOrchestrator.state) {
             is HostOrchestrator.State.Ready -> {
                 Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -242,6 +323,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 }
             }
             else -> {}
+            }
         }
 
         // ---- 5) 日志（独立 composable：状态封闭，重组不波及上方卡片） ----
@@ -349,13 +431,23 @@ private fun SelectableRow(label: String, value: String) {
 
 @Composable
 private fun SourceChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    if (selected) {
-        TextButton(
-            text = label,
-            onClick = onClick,
-            colors = ButtonDefaults.textButtonColorsPrimary(),
-        )
-    } else {
-        TextButton(text = label, onClick = onClick)
-    }
+    // 选中/未选中底色平滑过渡（原来硬切，且没有按压之外的反馈动画）
+    val bg by animateColorAsState(
+        targetValue = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.secondaryVariant,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "chipBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSecondaryVariant,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "chipFg",
+    )
+    TextButton(
+        text = label,
+        onClick = onClick,
+        colors = ButtonDefaults.textButtonColors(
+            color = bg,
+            textColor = fg,
+        ),
+    )
 }

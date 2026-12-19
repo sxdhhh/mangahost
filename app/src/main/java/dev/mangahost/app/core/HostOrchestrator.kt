@@ -35,6 +35,7 @@ import java.io.File
 object HostOrchestrator {
     private const val TAG = "Host"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var tunnelJob: kotlinx.coroutines.Job? = null
 
     sealed interface State {
         data object Idle : State
@@ -176,22 +177,34 @@ object HostOrchestrator {
 
     private suspend fun finishReady(ctx: Context, repoId: String, port: Int) {
         val localUrl = "http://127.0.0.1:$port"
-        AppLog.i(TAG, "本机服务就绪：$localUrl")
-        var publicUrl: String? = null
-        if (TunnelManager.available(ctx)) {
-            AppLog.i(TAG, "启动 Cloudflare 隧道…")
-            // 带退避重试：匿名 quick tunnel 会被 Cloudflare 429 限流（用户日志里出现过），
-            // 旧实现 429 后干等 40s 超时才返回「公网 无」。现在 429 会立刻失败并重试。
-            publicUrl = TunnelManager.startWithRetry(ctx, port)
-            if (publicUrl == null) {
-                AppLog.w(TAG, "隧道未拿到（${TunnelManager.lastError ?: "未知"}）")
-            }
-        } else {
-            AppLog.w(TAG, "cloudflared 不可用，跳过隧道")
-        }
         val lanUrl = lanAddress(port)
-        state = State.Ready(repoId, port, localUrl, publicUrl, lanUrl)
-        AppLog.i(TAG, "完成：本机 $localUrl / 局域网 ${lanUrl ?: "无"} / 公网 ${publicUrl ?: "无"}")
+        AppLog.i(TAG, "本机服务就绪：$localUrl")
+
+        // ★ 2026-12-19 修（用户截图：按钮一直「处理中…」）：
+        //   隧道（尤其 429 退避重试）是慢操作，不能挡在 Ready 之前 ——
+        //   先让本机/局域网立即可用，隧道放后台补，成功后再把公网 URL 填进状态。
+        state = State.Ready(repoId, port, localUrl, null, lanUrl)
+        AppLog.i(TAG, "完成：本机 $localUrl / 局域网 ${lanUrl ?: "无"} / 公网 隧道后台申请中…")
+
+        if (!TunnelManager.available(ctx)) {
+            AppLog.w(TAG, "cloudflared 不可用，跳过隧道")
+            return
+        }
+        AppLog.i(TAG, "启动 Cloudflare 隧道…")
+        tunnelJob?.cancel()
+        tunnelJob = scope.launch {
+            val publicUrl = TunnelManager.startWithRetry(ctx, port)
+            if (publicUrl != null) {
+                // 只有当前仍是同一仓库/端口时才回填，避免覆盖用户新起的服务
+                val cur = state as? State.Ready
+                if (cur != null && cur.repoId == repoId && cur.port == port) {
+                    state = State.Ready(repoId, port, localUrl, publicUrl, lanUrl)
+                }
+                AppLog.i(TAG, "公网就绪：$publicUrl")
+            } else {
+                AppLog.w(TAG, "隧道未拿到（${TunnelManager.lastError ?: "未知"}），仅本机/局域网可用")
+            }
+        }
     }
 
     /** 本机 IP 访问地址（Wi-Fi/数据网 IP），拿不到返回 null。 */
@@ -228,6 +241,8 @@ object HostOrchestrator {
     }
 
     private fun stopRuntimes() {
+        runCatching { tunnelJob?.cancel() }
+        tunnelJob = null
         runCatching { NodeRuntime.stop() }
         runCatching { PythonRuntime.stop() }
         runCatching { TunnelManager.stop() }
