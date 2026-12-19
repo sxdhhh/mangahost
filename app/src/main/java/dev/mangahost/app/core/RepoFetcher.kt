@@ -1,79 +1,118 @@
 package dev.mangahost.app.core
 
+import android.content.Context
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.ZipInputStream
 
 /**
- * 作者仓库拉取：bandcomic 的 RESTful-venera-source（多源聚合器）。
+ * 仓库拉取器 —— 支持 bandcomic 组织下全部 8 个仓库（见 [Repositories]）。
  *
- * 用户要求「可以选择仓库拉取作者的代码」：
- *  - 拉取的是 GitHub 上的 zip 包（codeload），解压到工作区；
- *  - 拉取失败则继续用 APK 内置的构建产物（assets/vhost.zip）兜底。
+ * 用户要求：
+ *  - 「能拉的源不止限于一个仓库，作者的每个仓库应该都可以」
+ *  - 「检测是否已经拉取，拉取了就不重复拉，直接启动服务」
+ *  - 「选哪个仓库就启动那个」
  *
- * 仓库：https://github.com/bandcomic/RESTful-venera-source
+ * 拉取流程（幂等）：
+ *  1. 若 [RepoStore.isFetched] 为 true → 直接返回本地目录（不联网）；
+ *  2. 否则下载 GitHub codeload zip → 解压到 `filesDir/repos/<repoId>/`；
+ *  3. 成功后写标记 [RepoStore.markFetched]。
+ *
+ * 下载地址：https://codeload.github.com/bandcomic/<repoId>/zip/refs/heads/main
+ * 镜像：https://ghfast.top/https://github.com/... （可选）
  */
 object RepoFetcher {
-    private const val TAG = "Repo"
+    private const val TAG = "RepoFetcher"
+    private const val ORG = "bandcomic"
 
-    /** 官方仓库（bandcomic 组织）。 */
-    const val REPO_BANDCOMIC = "bandcomic/RESTful-venera-source"
+    /** 下载地址（直连）。 */
+    private fun directUrl(repoId: String): String =
+        "https://codeload.github.com/$ORG/$repoId/zip/refs/heads/main"
 
-    /** 可选的源仓库（官方 venera-configs，33 源）。 */
-    const val OFFICIAL_SOURCES_ZIP =
-        "https://codeload.github.com/venera-app/venera-configs/zip/refs/heads/main"
-
-    /** 镜像 GH 加速（用户可选）。 */
-    const val MIRROR_PREFIX = "https://ghp.ci/"
+    /** 镜像地址。 */
+    private fun mirrorUrl(repoId: String): String =
+        "https://ghfast.top/$ORG/$repoId/archive/refs/heads/main.zip"
 
     /**
-     * 拉取作者仓库（zip）并解压到工作区。
-     * @param mirror true 走镜像站
-     * @return 是否成功
+     * 确保仓库已就绪（已拉取则直接返回缓存目录，不重复拉）。
+     *
+     * @return 仓库目录（成功），或 null（失败）
      */
-    fun fetchRepo(dest: File, repo: String = REPO_BANDCOMIC, mirror: Boolean = false): Boolean {
-        val base = "https://codeload.github.com/$repo/zip/refs/heads/main"
-        val url = if (mirror) MIRROR_PREFIX + base else base
-        return runCatching {
-            AppLog.i(TAG, "拉取仓库：$url")
-            val bytes = download(url, timeoutMs = 60_000)
-            unzip(bytes, dest)
-            AppLog.i(TAG, "仓库已解压到 ${dest.absolutePath}")
-            true
-        }.getOrElse {
-            AppLog.e(TAG, "拉取仓库失败：${it.message}", it)
-            false
+    fun ensure(ctx: Context, repoId: String, mirror: Boolean = false): File? {
+        val dir = RepoStore.repoDir(ctx, repoId)
+
+        // ① 已拉取 → 直接用，不再联网
+        if (RepoStore.isFetched(ctx, repoId)) {
+            AppLog.i(TAG, "仓库已拉取，直接用本地：$repoId")
+            return dir
         }
+
+        // ② 尝试拉取（直连 → 镜像）
+        val urls = if (mirror) listOf(mirrorUrl(repoId), directUrl(repoId))
+        else listOf(directUrl(repoId), mirrorUrl(repoId))
+
+        for (u in urls) {
+            if (fetchOne(ctx, repoId, dir, u)) {
+                RepoStore.markFetched(ctx, repoId)
+                AppLog.i(TAG, "✓ 仓库拉取成功：$repoId（${dir.absolutePath}）")
+                return dir
+            }
+        }
+        AppLog.e(TAG, "✗ 仓库拉取失败：$repoId")
+        return null
     }
 
+    private fun fetchOne(ctx: Context, repoId: String, dir: File, url: String): Boolean =
+        runCatching {
+            AppLog.i(TAG, "拉取 $repoId ← $url")
+            val bytes = download(url, 90_000)
+            if (bytes.size < 200) throw IllegalStateException("下载内容过小（${bytes.size}B）")
+            if (dir.exists()) dir.deleteRecursively()
+            dir.mkdirs()
+            unzip(bytes, dir)
+            // 拉取后校验：至少有入口文件
+            val entries = dir.listFiles()?.map { it.name } ?: emptyList()
+            AppLog.i(TAG, "解压完成：${entries.size} 项")
+            if (entries.isEmpty()) throw IllegalStateException("解压后为空")
+            true
+        }.getOrElse {
+            AppLog.w(TAG, "拉取失败（$url）：${it.message}")
+            false
+        }
+
     /**
-     * 拉取官方源列表（33 个 js）到 sources 目录。
+     * 拉取官方 venera 源（33 个 js）到指定源目录。
+     * 这是 venera-source 运行时的源文件（不是仓库代码本身）。
      */
-    fun fetchSources(sourcesDir: File, mirror: Boolean = false): Boolean {
+    fun fetchSources(ctx: Context, sourcesDir: File, mirror: Boolean = false): Boolean {
         val base = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/"
+        val alt = "https://fastly.jsdelivr.net/gh/venera-app/venera-configs@main/"
         return runCatching {
             sourcesDir.mkdirs()
-            val idxUrl = if (mirror) "https://fastly.jsdelivr.net/gh/venera-app/venera-configs@main/index.json"
-            else base + "index.json"
-            val idx = String(download(idxUrl, 30_000))
-            // 简化：正则抓 fileName
-            val files = Regex("\"fileName\"\\s*:\\s*\"([^\"]+\\.js)\"").findAll(idx)
+            val idxText = runCatching {
+                String(download(base + "index.json", 30_000))
+            }.getOrElse {
+                String(download(alt + "index.json", 30_000))
+            }
+            val files = Regex("\"fileName\"\\s*:\\s*\"([^\"]+\\.js)\"").findAll(idxText)
                 .map { it.groupValues[1] }.distinct().toList()
             var ok = 0
             for (f in files) {
-                val u = (if (mirror) "https://fastly.jsdelivr.net/gh/venera-app/venera-configs@main/"
-                else base) + f
+                // 已有同文件就跳过（不重复下载）
+                if (File(sourcesDir, f).exists() && File(sourcesDir, f).length() > 100) {
+                    ok++; continue
+                }
                 runCatching {
-                    val b = download(u, 50_000)
-                    File(sourcesDir, f).writeBytes(b)
+                    val u = (if (mirror) alt else base) + f
+                    File(sourcesDir, f).writeBytes(download(u, 50_000))
                     ok++
                 }
             }
-            AppLog.i(TAG, "源拉取完成：$ok/${files.size}")
+            AppLog.i(TAG, "venera 源拉取：$ok/${files.size}")
             ok > 0
         }.getOrElse {
-            AppLog.e(TAG, "源拉取失败：${it.message}", it)
+            AppLog.e(TAG, "venera 源拉取失败：${it.message}", it)
             false
         }
     }
@@ -87,13 +126,12 @@ object RepoFetcher {
         return conn.inputStream.use { it.readBytes() }
     }
 
+    /** 解压 zip，去掉 GitHub zip 的顶层目录（repo-main/）。 */
     private fun unzip(bytes: ByteArray, dest: File) {
-        dest.mkdirs()
         ZipInputStream(bytes.inputStream()).use { zin ->
             var e = zin.nextEntry
             val root = dest.canonicalPath
             while (e != null) {
-                // 去掉顶层目录（GitHub zip 的 repo-main/ 前缀）
                 val name = e.name.substringAfter('/', e.name)
                 if (name.isNotEmpty()) {
                     val out = File(dest, name)

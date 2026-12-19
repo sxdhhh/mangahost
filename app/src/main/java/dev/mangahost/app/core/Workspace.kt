@@ -5,19 +5,23 @@ import java.io.File
 import java.util.zip.ZipInputStream
 
 /**
- * 工作区管理：把随 APK 打包的 venera-source-converter 解压到 filesDir。
+ * 工作区管理：把 APK 内置的 vhost.zip（venera-source 精简构建产物）解压到
+ * `filesDir/vhost/`。这是「未从 GitHub 拉取时的内置兜底」。
  *
- * assets 里放 `vhost.zip`（已构建好的 dist/ + node_modules 纯 JS 依赖），
- * 首次启动解压，后续按版本号判断是否要重解（assets 里的 zip 带 version 标记）。
+ * 与仓库拉取（[RepoFetcher]）是两条并存的路：
+ *  - 内置：assets/vhost.zip（去 sharp 的精简 venera-source，离线可用）
+ *  - 拉取：GitHub 仓库 → filesDir/repos/<repoId>/
+ *
+ * 启动时优先用「已拉取的仓库」；没有拉取记录就用内置 vhost。
  */
 object Workspace {
     private const val TAG = "Workspace"
     private const val ASSET_ZIP = "vhost.zip"
 
-    /** 工作区根目录。 */
+    /** 内置 vhost 解压目录。 */
     fun dir(ctx: Context): File = File(ctx.filesDir, "vhost")
 
-    /** 确保工作区已解压（缺 server.js 或标记版本变化时重解）。 */
+    /** 确保内置 vhost 已解压（缺 server.js 或标记时重解）。 */
     fun ensureReady(ctx: Context): Boolean {
         val dest = dir(ctx)
         if (File(dest, "server.js").exists() && File(dest, ".unpacked").exists()) {
@@ -28,6 +32,7 @@ object Workspace {
 
     private fun unpack(ctx: Context, dest: File): Boolean {
         return runCatching {
+            if (dest.exists()) dest.deleteRecursively()
             dest.mkdirs()
             ctx.assets.open(ASSET_ZIP).use { ain ->
                 ZipInputStream(ain).use { zin ->
@@ -35,7 +40,6 @@ object Workspace {
                     val root = dest.canonicalPath
                     while (entry != null) {
                         val out = File(dest, entry.name)
-                        // 防 zip slip
                         if (!out.canonicalPath.startsWith(root)) {
                             entry = zin.nextEntry
                             continue
@@ -51,16 +55,11 @@ object Workspace {
                 }
             }
             File(dest, ".unpacked").writeText("ok")
-            AppLog.i(TAG, "工作区已解压到 ${dest.absolutePath}")
+            AppLog.i(TAG, "内置工作区已解压：${dest.absolutePath}")
             true
         }.getOrElse {
-            AppLog.e(TAG, "解压工作区失败：${it.message}", it)
+            AppLog.e(TAG, "内置工作区解压失败：${it.message}", it)
             false
         }
-    }
-
-    /** 删掉工作区（卸载/重装用）。 */
-    fun wipe(ctx: Context) {
-        runCatching { dir(ctx).deleteRecursively() }
     }
 }

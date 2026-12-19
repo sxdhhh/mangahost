@@ -48,17 +48,30 @@ jobs:
           echo "当前已装 build-tools:"
           ls "$ANDROID_SDK_ROOT/build-tools" 2>/dev/null || true
 
+      # release 签名：用 debug keystore（CI 无私有 keystore）。
+      # keytool 来自 JDK 21；默认 ~/.android/debug.keystore 未必存在，先确保生成。
+      - name: Ensure debug keystore
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          ls -la "$HOME/.android/debug.keystore"
+
       - name: Write local.properties
         run: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: Build release APK (R8/minify)
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mangahost-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: mangahost-release
+          path: app/build/outputs/apk/release/*.apk
 
       - name: Create Release
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
@@ -66,5 +79,5 @@ jobs:
         with:
           tag_name: v${{ github.run_number }}
           name: MangaHost v${{ github.run_number }}
-          files: app/build/outputs/apk/debug/*.apk
+          files: app/build/outputs/apk/release/*.apk
           generate_release_notes: true

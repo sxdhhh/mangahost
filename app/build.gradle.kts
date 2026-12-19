@@ -16,9 +16,27 @@ android {
         versionName = "1.0.0"
     }
 
+    signingConfigs {
+        // release 用 debug 签名兜底（CI 无私有 keystore）。
+        // debug 签名是 androiddebugkey，所有人都能重签同名包 —— 但对本应用无妨。
+        create("ciRelease") {
+            storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            signingConfig = signingConfigs.getByName("ciRelease")
+            isDebuggable = false
         }
     }
 
