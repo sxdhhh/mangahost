@@ -2,6 +2,8 @@ package dev.mangahost.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -72,13 +75,13 @@ fun MainScreen(modifier: Modifier = Modifier) {
     val fetched = remember(fetchedVersion) {
         Repositories.ALL.filter { RepoStore.isFetched(context, it.id) }
     }
-    // 日志：150ms 轮询（老叟的 600ms 对「整批一起到」的场景太粗，
-    // 一次给弹簧塞十几行会猛冲；缩短间隔让 itemCount 变化更细、更连贯）
+    // 日志轮询：与老叟一致 600ms（更快的轮询会让 itemCount 频繁变化 →
+    // 弹簧协程频繁 cancel/重启 → 反而更不丝滑）
     var logs by remember { mutableStateOf(AppLog.snapshot()) }
     var lastLogSize by remember { mutableIntStateOf(-1) }
     LaunchedEffect(Unit) {
         while (true) {
-            kotlinx.coroutines.delay(150)
+            kotlinx.coroutines.delay(600)
             val fresh = AppLog.snapshot()
             if (fresh.size != lastLogSize) {
                 lastLogSize = fresh.size
@@ -107,14 +110,20 @@ fun MainScreen(modifier: Modifier = Modifier) {
 
         // ---- 1) 仓库选择 ----
         Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                Modifier
+                    .padding(12.dp)
+                    .heightIn(max = 240.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 MiuixText(
                     text = "仓库（bandcomic 作者的 8 个源，选哪个启哪个）",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     color = MiuixTheme.colorScheme.onSurfaceContainer,
                 )
-                for (r in Repositories.ALL) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    for (r in Repositories.ALL) {
                     val isFetched = fetched.any { it.id == r.id }
                     val isSelected = selectedRepo == r.id
                     Row(
@@ -181,6 +190,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                                 else MiuixTheme.colorScheme.onSurfaceContainerVariant,
                             )
                         }
+                    }
                     }
                 }
             }

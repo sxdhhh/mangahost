@@ -10,30 +10,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import kotlin.math.abs
 
 /**
- * 日志框「丝滑滚动」—— 与逆向系老叟（cn.apixiaoyuan.app）的 AutoFollowScrollLazy 同款。
+ * 日志框「丝滑滚动」—— 与逆向系老叟（cn.apixiaoyuan.app）的
+ * `AutoFollowScrollLazy` 逐行同款（2026-12-19 重新对齐）。
  *
- * 语义（用户原话）：
- *  「到达底部时会介入自动滚动，当用户上滑后关闭自动滚动，
- *    当下滑到底后又介入自动滚动，接着滚动要有丝滑的动画」
+ * 语义：到达底部介入自动滚动 / 上滑关闭 / 下滑回底恢复 / 弹簧动画。
  *
- * ## 实现：二阶阻尼弹簧跟随
+ * 实现：二阶阻尼弹簧跟随（k=130 / c=24 / m=1，dt 钳位 ≤32ms）
  * ```
  * a = (k * remaining - c * v) / m
  * v += a * dt
  * step = v * dt
  * ```
- * k=130 / c=24 / m=1；掉帧时 dt 钳位 ≤ 32ms（掉帧自愈）。
  *
- * ## 两个关键坑（都在老叟源码里踩过，照抄规避）
- *  1. **弹簧状态必须放 `remember`**，不能是 `LaunchedEffect` 局部变量 ——
- *     每来一条日志 `itemCount` 都变，协程重启就会把速度 v 归零 →
- *     永远停在起步加速段 → 视觉「一帧一停的闪帧式」。
- *  2. **自己 scrollBy 期间 `isScrollInProgress` 也是 true**，必须用
- *     [SelfScrollFlag] 把自有滚动从「用户在翻阅」的判据里排除，否则
- *     滚两下就会把 autoFollow 永久关掉。
+ * 两个必须避免的坑（老叟源码里的注释）：
+ *  1. 弹簧状态必须在 `remember` 里，否则协程重启会丢速度 → 闪帧；
+ *  2. 自己 `scrollBy` 期间 `isScrollInProgress` 也是 true，
+ *     要用 [SelfScrollFlag] 排除，否则滚两下就永久停跟。
  */
 private const val SPRING_K = 130f
 private const val SPRING_C = 24f
@@ -63,7 +57,7 @@ fun AutoFollowScrollLazy(
     val selfScroll = remember { SelfScrollFlag() }
     val spring = remember { Spring() }
 
-    // ① 视口是否到尾项 + 手势 → 开关
+    // ① 视口是否到尾项 + 手势 → 开关。
     LaunchedEffect(lazyState) {
         snapshotFlow {
             val info = lazyState.layoutInfo
@@ -82,12 +76,13 @@ fun AutoFollowScrollLazy(
         }
     }
 
-    // ② 内容追加 → 推进弹簧（状态在 Spring 里，重启不丢速度；空闲即停）
+    // ② 内容追加 → 推进弹簧（状态在 Spring 里，重启不丢速度；空闲即停）。
     LaunchedEffect(lazyState, itemCount) {
         if (itemCount <= 0) return@LaunchedEffect
-        if (spring.busy) return@LaunchedEffect
+        if (spring.busy) return@LaunchedEffect   // ★ 已有引擎在跑 → 它会读最新布局
         spring.busy = true
-        spring.lastFrame = 0L
+        // ★ 不清 lastFrame：itemCount 变化会重启协程，若清零则每次重启
+        //   的第一帧都用 FALLBACK_DT，积分步长被反复重置 → 视觉一顿一顿。
         try {
             while (autoFollow) {
                 var step = 0f
