@@ -1,8 +1,8 @@
 package dev.mangahost.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,10 +29,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mangahost.app.core.AppLog
 import dev.mangahost.app.core.HostOrchestrator
-import dev.mangahost.app.core.RepoFetcher
 import dev.mangahost.app.core.RepoStore
 import dev.mangahost.app.core.Repositories
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -57,7 +55,9 @@ fun MainScreen() {
     var sourceMode by remember { mutableStateOf(HostOrchestrator.SourceMode.OFFICIAL) }
     // 已拉取状态（刷新用）
     var fetchedVersion by remember { mutableIntStateOf(0) }
-    val fetched = remember(fetchedVersion) { Repositories.ALL.filter { RepoStore.isFetched(context, it.id) } }
+    val fetched = remember(fetchedVersion) {
+        Repositories.ALL.filter { RepoStore.isFetched(context, it.id) }
+    }
     // 日志
     var logs by remember { mutableStateOf(AppLog.snapshot()) }
     LaunchedEffect(Unit) {
@@ -89,43 +89,43 @@ fun MainScreen() {
         // ---- 1) 仓库选择 ----
         Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                MiuixText("仓库（bandcomic 作者的 8 个源，选哪个启哪个）",
-                    fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.onSurfaceContainer)
+                MiuixText(
+                    text = "仓库（bandcomic 作者的 8 个源，选哪个启哪个）",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurfaceContainer,
+                )
                 for (r in Repositories.ALL) {
                     val isFetched = fetched.any { it.id == r.id }
                     val isSelected = selectedRepo == r.id
-                    TextButton(
-                        onClick = { selectedRepo = r.id },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.textButtonColors(),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedRepo = r.id }
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column {
-                                MiuixText(
-                                    text = (if (isSelected) "● " else "○ ") + r.title,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) MiuixTheme.colorScheme.primary
-                                    else MiuixTheme.colorScheme.onSurfaceContainer,
-                                )
-                                MiuixText(
-                                    text = r.language + (if (r.runnable) "" else "（仅拉取）"),
-                                    fontSize = 10.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
-                                )
-                            }
+                        Column {
                             MiuixText(
-                                text = if (isFetched) "已拉取" else "未拉取",
-                                fontSize = 11.sp,
-                                color = if (isFetched) MiuixTheme.colorScheme.primary
-                                else MiuixTheme.colorScheme.onSurfaceContainerVariant,
+                                text = (if (isSelected) "● " else "○ ") + r.title,
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSelected) MiuixTheme.colorScheme.primary
+                                else MiuixTheme.colorScheme.onSurfaceContainer,
+                            )
+                            MiuixText(
+                                text = r.language + (if (r.runnable) "" else "（仅拉取）"),
+                                fontSize = 10.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
                             )
                         }
+                        MiuixText(
+                            text = if (isFetched) "已拉取" else "未拉取",
+                            fontSize = 11.sp,
+                            color = if (isFetched) MiuixTheme.colorScheme.primary
+                            else MiuixTheme.colorScheme.onSurfaceContainerVariant,
+                        )
                     }
                 }
             }
@@ -134,8 +134,12 @@ fun MainScreen() {
         // ---- 2) 源模式 ----
         Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
             Column(Modifier.padding(12.dp)) {
-                MiuixText("源", fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.onSurfaceContainer)
+                MiuixText(
+                    text = "源",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurfaceContainer,
+                )
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SourceChip("官方源", sourceMode == HostOrchestrator.SourceMode.OFFICIAL) {
@@ -150,21 +154,15 @@ fun MainScreen() {
 
         // ---- 3) 一键起服务 ----
         val busy = HostOrchestrator.state is HostOrchestrator.State.Fetching ||
-                HostOrchestrator.state is HostOrchestrator.State.Starting
+            HostOrchestrator.state is HostOrchestrator.State.Starting
         TextButton(
+            text = if (busy) "处理中…" else "一键起服务",
             onClick = {
                 HostOrchestrator.startOneClick(context, selectedRepo, sourceMode)
                 fetchedVersion++
             },
             modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.textButtonColors(),
-        ) {
-            MiuixText(
-                text = if (busy) "处理中…" else "一键起服务",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-            )
-        }
+        )
 
         // ---- 4) 状态 ----
         when (val s = HostOrchestrator.state) {
@@ -176,46 +174,41 @@ fun MainScreen() {
                     }
                 }
             }
-            is HostOrchestrator.State.FetchedOnly -> {
-                MiuixText("已拉取：${s.reason}", fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.primary)
-            }
             is HostOrchestrator.State.Failed -> {
-                MiuixText("失败：${s.message}", fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.error)
-            }
-            is HostOrchestrator.State.Fetching -> {
-                MiuixText("拉取中：${s.repoId}…", fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceContainerVariant)
-            }
-            is HostOrchestrator.State.Starting -> {
-                MiuixText("启动中：${s.repoId}…", fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceContainerVariant)
+                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
+                    Column(Modifier.padding(12.dp)) {
+                        MiuixText(
+                            text = "失败：" + s.reason,
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
             else -> {}
         }
 
-        // ---- 5) 日志框（丝滑滚动）----
-        Card(modifier = Modifier.weight(1f).fillMaxWidth(), colors = CardDefaults.defaultColors()) {
+        // ---- 5) 日志 ----
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            colors = CardDefaults.defaultColors(),
+        ) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(12.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                items(logs) { e ->
-                    SelectionContainer {
-                        MiuixText(
-                            text = "${e.time} ${e.level}/${e.tag}: ${e.message}",
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = when (e.level) {
-                                "E" -> MiuixTheme.colorScheme.error
-                                "W" -> MiuixTheme.colorScheme.tertiaryContainer
-                                else -> MiuixTheme.colorScheme.onSurfaceContainerVariant
-                            },
-                        )
-                    }
+                items(logs) { line ->
+                    MiuixText(
+                        text = line,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
+                    )
                 }
             }
         }
@@ -225,22 +218,21 @@ fun MainScreen() {
 @Composable
 private fun SelectableRow(label: String, value: String) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         MiuixText(label, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceContainerVariant)
         SelectionContainer {
-            MiuixText(value, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
-                color = MiuixTheme.colorScheme.primary)
+            MiuixText(
+                value,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                color = MiuixTheme.colorScheme.primary,
+            )
         }
     }
 }
 
 @Composable
 private fun SourceChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    TextButton(onClick = onClick, colors = ButtonDefaults.textButtonColors()) {
-        MiuixText(label, fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-    }
+    TextButton(text = label, onClick = onClick)
 }
