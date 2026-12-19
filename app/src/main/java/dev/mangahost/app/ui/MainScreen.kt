@@ -225,6 +225,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         SelectableRow("本机地址", s.localUrl)
+                        SelectableRow("本机 IP", s.lanUrl ?: "(无网络)")
                         SelectableRow("隧道 URL", s.publicUrl ?: "(隧道不可用)")
                     }
                 }

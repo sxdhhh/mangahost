@@ -48,6 +48,7 @@ object HostOrchestrator {
             val port: Int,
             val localUrl: String,
             val publicUrl: String?,
+            val lanUrl: String? = null,
         ) : State
         /** 已拉取但当前无法运行（例如缺入口/缺依赖）。 */
         data class FetchedOnly(val repoId: String, val reason: String) : State
@@ -179,13 +180,37 @@ object HostOrchestrator {
         var publicUrl: String? = null
         if (TunnelManager.available(ctx)) {
             AppLog.i(TAG, "启动 Cloudflare 隧道…")
-            publicUrl = TunnelManager.start(ctx, port)
+            // 带退避重试：匿名 quick tunnel 会被 Cloudflare 429 限流（用户日志里出现过），
+            // 旧实现 429 后干等 40s 超时才返回「公网 无」。现在 429 会立刻失败并重试。
+            publicUrl = TunnelManager.startWithRetry(ctx, port)
+            if (publicUrl == null) {
+                AppLog.w(TAG, "隧道未拿到（${TunnelManager.lastError ?: "未知"}）")
+            }
         } else {
             AppLog.w(TAG, "cloudflared 不可用，跳过隧道")
         }
-        state = State.Ready(repoId, port, localUrl, publicUrl)
-        AppLog.i(TAG, "完成：本机 $localUrl / 公网 ${publicUrl ?: "无"}")
+        val lanUrl = lanAddress(port)
+        state = State.Ready(repoId, port, localUrl, publicUrl, lanUrl)
+        AppLog.i(TAG, "完成：本机 $localUrl / 局域网 ${lanUrl ?: "无"} / 公网 ${publicUrl ?: "无"}")
     }
+
+    /** 本机 IP 访问地址（Wi-Fi/数据网 IP），拿不到返回 null。 */
+    private fun lanAddress(port: Int): String? = runCatching {
+        val ifaces = java.net.NetworkInterface.getNetworkInterfaces() ?: return null
+        var ip: String? = null
+        for (ni in ifaces) {
+            if (!ni.isUp || ni.isLoopback) continue
+            for (ia in ni.inetAddresses) {
+                if (ia.isLoopbackAddress) continue
+                val host = ia.hostAddress ?: continue
+                if (host.contains(':')) continue   // 只用 IPv4
+                ip = host
+                break
+            }
+            if (ip != null) break
+        }
+        ip?.let { "http://$it:$port" }
+    }.getOrNull()
 
     /** 仅拉取（不启动）。 */
     fun fetchOnly(ctx: Context, repoId: String, mode: SourceMode) {
