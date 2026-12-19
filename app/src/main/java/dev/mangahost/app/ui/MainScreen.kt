@@ -217,7 +217,7 @@ fun MainScreen() {
                 Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
                     Column(Modifier.padding(12.dp)) {
                         MiuixText(
-                            text = "失败：" + s.reason,
+                            text = "失败：" + s.message,
                             fontSize = 12.sp,
                             color = MiuixTheme.colorScheme.error,
                         )
@@ -241,9 +241,9 @@ fun MainScreen() {
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                items(logs) { line ->
+                items(logs) { entry ->
                     MiuixText(
-                        text = line,
+                        text = entry.line,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                         color = MiuixTheme.colorScheme.onSurfaceContainerVariant,

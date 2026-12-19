@@ -23,7 +23,10 @@ object AppLog {
         val level: String,
         val tag: String,
         val message: String,
-    )
+    ) {
+        /** 单行文本（UI 直接用）。 */
+        val line: String get() = "$time $level/$tag: $message"
+    }
 
     private val queue = ArrayDeque<Entry>()
     private val lock = Any()
