@@ -2,8 +2,6 @@ package dev.mangahost.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,8 +16,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,13 +45,13 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.icon.extended.Refresh
-import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -60,42 +60,17 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  *   2) 官方源 / 镜像源 选项
  *   3) 一键起服务
  *   4) 状态（本机地址 / 隧道 URL）
- *   5) 日志框（丝滑滚动，与「逆向系老叟」同款）
+ *   5) 日志框（双引擎丝滑滚动）
  */
 @Composable
 fun MainScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
 
-    // 选中的仓库（默认 venera-source）
     var selectedRepo by remember { mutableStateOf(Repositories.DEFAULT.id) }
-    // 源模式
     var sourceMode by remember { mutableStateOf(HostOrchestrator.SourceMode.OFFICIAL) }
-    // 已拉取状态（刷新用）
     var fetchedVersion by remember { mutableIntStateOf(0) }
     val fetched = remember(fetchedVersion) {
         Repositories.ALL.filter { RepoStore.isFetched(context, it.id) }
-    }
-    // 日志轮询：与老叟一致 600ms（更快的轮询会让 itemCount 频繁变化 →
-    // 弹簧协程频繁 cancel/重启 → 反而更不丝滑）
-    var logs by remember { mutableStateOf(AppLog.snapshot()) }
-    var lastLogSize by remember { mutableIntStateOf(-1) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(600)
-            val fresh = AppLog.snapshot()
-            if (fresh.size != lastLogSize) {
-                lastLogSize = fresh.size
-                logs = fresh
-            }
-        }
-    }
-
-    // 丝滑滚动（双引擎：揭示节奏 + 弹簧跟随）
-    // 返回「已揭示条数」→ 用它 slice logs，避免一次性把新日志全塞进列表。
-    val listState = rememberLazyListState()
-    val revealed = AutoFollowScrollLazy(lazyState = listState, itemCount = logs.size)
-    val shownLogs = remember(logs, revealed) {
-        if (revealed >= logs.size) logs else logs.take(revealed)
     }
 
     Column(
@@ -104,7 +79,6 @@ fun MainScreen(modifier: Modifier = Modifier) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // ---- 标题 ----
         MiuixText(
             text = "漫画宿主",
             fontSize = 20.sp,
@@ -128,73 +102,73 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 )
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     for (r in Repositories.ALL) {
-                    val isFetched = fetched.any { it.id == r.id }
-                    val isSelected = selectedRepo == r.id
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (isSelected) MiuixTheme.colorScheme.primaryContainer
-                                else Color.Transparent
-                            )
-                            .clickable { selectedRepo = r.id }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = MiuixIcons.Regular.Ok,
-                                        contentDescription = "已选择",
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MiuixTheme.colorScheme.primary,
+                        val isFetched = fetched.any { it.id == r.id }
+                        val isSelected = selectedRepo == r.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isSelected) MiuixTheme.colorScheme.primaryContainer
+                                    else Color.Transparent
+                                )
+                                .clickable { selectedRepo = r.id }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = MiuixIcons.Regular.Ok,
+                                            contentDescription = "已选择",
+                                            modifier = Modifier.size(14.dp),
+                                            tint = MiuixTheme.colorScheme.primary,
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    MiuixText(
+                                        text = r.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSelected) MiuixTheme.colorScheme.primary
+                                        else MiuixTheme.colorScheme.onSurfaceContainer,
                                     )
-                                    Spacer(Modifier.width(4.dp))
                                 }
                                 MiuixText(
-                                    text = r.title,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) MiuixTheme.colorScheme.primary
-                                    else MiuixTheme.colorScheme.onSurfaceContainer,
-                                )
-                            }
-                            MiuixText(
-                                text = r.language + (if (r.runnable) "" else "（仅拉取）"),
-                                fontSize = 10.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isSelected) {
-                                MiuixText(
-                                    text = "已选",
+                                    text = r.language,
                                     fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MiuixTheme.colorScheme.primary,
+                                    color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
                                 )
-                                Spacer(Modifier.width(6.dp))
                             }
-                            if (isFetched) {
-                                Icon(
-                                    imageVector = MiuixIcons.Regular.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp),
-                                    tint = MiuixTheme.colorScheme.primary,
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isSelected) {
+                                    MiuixText(
+                                        text = "已选",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MiuixTheme.colorScheme.primary,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                if (isFetched) {
+                                    Icon(
+                                        imageVector = MiuixIcons.Regular.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp),
+                                        tint = MiuixTheme.colorScheme.primary,
+                                    )
+                                    Spacer(Modifier.width(3.dp))
+                                }
+                                MiuixText(
+                                    text = if (isFetched) "已拉取" else "未拉取",
+                                    fontSize = 11.sp,
+                                    color = if (isFetched) MiuixTheme.colorScheme.primary
+                                    else MiuixTheme.colorScheme.onSurfaceContainerVariant,
                                 )
-                                Spacer(Modifier.width(3.dp))
                             }
-                            MiuixText(
-                                text = if (isFetched) "已拉取" else "未拉取",
-                                fontSize = 11.sp,
-                                color = if (isFetched) MiuixTheme.colorScheme.primary
-                                else MiuixTheme.colorScheme.onSurfaceContainerVariant,
-                            )
                         }
-                    }
                     }
                 }
             }
@@ -238,7 +212,11 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(6.dp))
-            MiuixText(text = if (busy) "处理中…" else "一键起服务", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            MiuixText(
+                text = if (busy) "处理中…" else "一键起服务",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
         }
 
         // ---- 4) 状态 ----
@@ -265,47 +243,75 @@ fun MainScreen(modifier: Modifier = Modifier) {
             else -> {}
         }
 
-        // ---- 5) 日志 ----
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            colors = CardDefaults.defaultColors(),
-        ) {
-            Column(Modifier.fillMaxSize()) {
-                // 日志工具条：导出到剪贴板（用户要求）
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 10.dp, end = 6.dp, top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+        // ---- 5) 日志（独立 composable：状态封闭，重组不波及上方卡片） ----
+        LogPane(modifier = Modifier.fillMaxWidth().weight(1f))
+    }
+}
+
+/**
+ * 日志面板 —— **独立 composable**，双引擎状态只在这里重组。
+ *
+ * 之前把 logs/revealed 放在 MainScreen 顶层 → 每帧 `revealed` 变化都
+ * 让整个 MainScreen（8 个仓库行 + 3 张卡片）重组 → 必然卡。
+ */
+@Composable
+private fun LogPane(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+
+    // 日志轮询 600ms（与老叟一致）
+    var logs by remember { mutableStateOf(AppLog.snapshot()) }
+    var lastLogSize by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(600)
+            val fresh = AppLog.snapshot()
+            if (fresh.size != lastLogSize) {
+                lastLogSize = fresh.size
+                logs = fresh
+            }
+        }
+    }
+
+    // 双引擎丝滑滚动：返回已揭示条数
+    val listState = rememberLazyListState()
+    val revealed = AutoFollowScrollLazy(lazyState = listState, itemCount = logs.size)
+    val shownLogs = remember(logs, revealed) {
+        if (revealed >= logs.size) logs else logs.take(revealed)
+    }
+
+    Card(modifier = modifier, colors = CardDefaults.defaultColors()) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 6.dp, top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MiuixText(
+                    text = "日志（${logs.size}）",
+                    fontSize = 11.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
+                )
+                TextButton(
+                    text = "导出日志",
+                    onClick = { copyLogsToClipboard(context, logs) },
+                )
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                items(shownLogs) { entry ->
                     MiuixText(
-                        text = "日志（${logs.size}）",
-                        fontSize = 11.sp,
+                        text = entry.line,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
                         color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
                     )
-                    TextButton(
-                        text = "导出日志",
-                        onClick = { copyLogsToClipboard(context, logs) },
-                    )
-                }
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    items(shownLogs) { entry ->
-                        MiuixText(
-                            text = entry.line,
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
-                        )
-                    }
                 }
             }
         }
@@ -327,9 +333,7 @@ private fun copyLogsToClipboard(context: android.content.Context, logs: List<App
 
 @Composable
 private fun SelectableRow(label: String, value: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         MiuixText(label, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceContainerVariant)
         SelectionContainer {
             MiuixText(

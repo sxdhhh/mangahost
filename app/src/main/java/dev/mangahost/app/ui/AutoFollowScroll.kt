@@ -6,35 +6,38 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import kotlin.math.pow
 
 /**
- * 日志框「丝滑滚动」—— 参照 dsh-smooth-stream 的**双引擎**原理
- * （用户 2026-12-19 提供的原理图）。
+ * 日志框「丝滑滚动」—— 双引擎（dsh-smooth-stream 原理，用户 2026-12-19 提供）。
  *
- * ## 双引擎
  * ```
- * 日志产生 ──► 揭示引擎 Reveal Engine ──► 逐帧显示（revealedCount 递增）
+ * 日志产生 ──► 揭示引擎 Reveal Engine ──► 逐帧显示（revealed 递增）
  *                   ▲  背压阻尼 0.55x ~ 1.0x
  *                   │
  *            弹簧跟随引擎 Follow Engine（k=130 c=24 m=1）
  * ```
- * 1. **揭示节奏引擎**：不一次把新日志全塞进列表，而是按 backlog 逐条「出字」：
- *    `v = 90 + backlog^1.25 × P`（低负载从容、高积压稳追，绝不倾泻）。
- *    每条日志是一行（相当于一个「字符」），backlog = 待揭示条数。
- * 2. **弹簧跟随引擎**：把「列表高度变化」转成连续的速度轨迹（二阶阻尼弹簧）。
- * 3. **闭环背压**：跟随引擎的滞后（remaining）接近视口时，给揭示引擎降速
- *    （最低 0.55x），防止内容增长超出弹簧能追上的范围。
- * 4. **掉帧自愈**：dt 钳位 ≤ 32ms。
  *
- * 老叟原版还有两条铁律（照抄）：
- *  - 弹簧/揭示状态必须放 `remember`（协程重启不丢速度）；
- *  - 自己 scrollBy 期间 isScrollInProgress 也是 true → 用 SelfScrollFlag 排除。
+ * ## ★ 2026-12-19 v2 重写（修「依旧不丝滑」）
+ *
+ * v1 用 `LaunchedEffect(lazyState, itemCount)` 起引擎 —— 这是**错的**：
+ *  itemCount 每 600ms 变一次 → 协程被 cancel 重启；旧协程的 `finally { busy=false }`
+ *  要到下一帧才跑，新协程启动时看到 `busy==true` 就 `return` → **引擎彻底停住**，
+ *  要等下下个 itemCount 才会再动。视觉上就是「一顿一顿、时滚时不滚」。
+ *
+ * v2 改为**一个常驻协程**（key 只有 lazyState）：
+ *  - 引擎永远在跑，每帧读最新的 itemCount / 布局；
+ *  - 没有 busy 闸门、没有 cancel/重启 → 速度 v 连续，不丢帧；
+ *  - 空闲（remaining <= REST_DIST）时不 scrollBy（不产生无效帧请求）。
+ *
+ * 状态放 `remember` 类里（跨重组存活）；自己 scrollBy 用 SelfScrollFlag 排除。
  */
 private const val SPRING_K = 130f
 private const val SPRING_C = 24f
@@ -44,9 +47,9 @@ private const val REST_DIST = 0.5f
 private const val MIN_STEP = 0.5f
 private const val FALLBACK_DT = 1f / 60f
 
-/** 揭示引擎：基准速度（条/秒）。 */
+/** 揭示引擎基准速度（条/秒）。 */
 private const val REVEAL_BASE = 90f
-/** 揭示引擎：积压指数。 */
+/** 揭示引擎积压指数。 */
 private const val REVEAL_POW = 1.25f
 /** 背压最低倍率。 */
 private const val BACKPRESSURE_MIN = 0.55f
@@ -54,7 +57,6 @@ private const val BACKPRESSURE_MIN = 0.55f
 private class Spring {
     var v = 0f
     var lastFrame = 0L
-    var busy = false
 }
 
 private class SelfScrollFlag {
@@ -62,14 +64,11 @@ private class SelfScrollFlag {
     var on = false
 }
 
-/** 揭示引擎状态（跨协程重启存活）。 */
-private class Reveal {
-    var shown = 0          // 已揭示条数
-    var acc = 0f           // 分数累积（分数级字符积分）
-    var busy = false
-    var lastFrame = 0L
-}
-
+/**
+ * 双引擎。
+ *
+ * @return 当前应显示的条数（已揭示），**是 Compose State 值**，变化会触发重组。
+ */
 @Composable
 fun AutoFollowScrollLazy(
     lazyState: LazyListState,
@@ -78,11 +77,13 @@ fun AutoFollowScrollLazy(
     var autoFollow by remember { mutableStateOf(true) }
     val selfScroll = remember { SelfScrollFlag() }
     val spring = remember { Spring() }
-    val reveal = remember { Reveal() }
-    // 对外暴露：当前应显示多少条（MainScreen 用它 slice logs）
-    var revealedCount by remember { mutableIntStateOf(0) }
 
-    // ① 视口是否到尾项 + 手势 → 开关（与老叟同款）。
+    // 揭示引擎状态（放 remember 跨重组存活）
+    var revealed by remember { mutableIntStateOf(0) }
+    val reveal = remember { floatArrayOf(0f, 0f) }  // [acc, lastFrameNanos]
+    var lastRevealFrame by remember { mutableLongStateOf(0L) }
+
+    // ① 视口是否到尾项 + 手势 → autoFollow 开关（老叟同款）。
     LaunchedEffect(lazyState) {
         snapshotFlow {
             val info = lazyState.layoutInfo
@@ -93,106 +94,86 @@ fun AutoFollowScrollLazy(
                 info.totalItemsCount,
             )
         }.collect { (inProgress, atBottom, _) ->
-            if (atBottom) {
-                autoFollow = true
-            } else if (inProgress && !selfScroll.on) {
-                autoFollow = false
-            }
+            if (atBottom) autoFollow = true
+            else if (inProgress && !selfScroll.on) autoFollow = false
         }
     }
 
-    // ② 揭示引擎：把「一次性到达的 N 条」摊成每帧连续出字。
-    LaunchedEffect(lazyState, itemCount) {
-        if (itemCount <= reveal.shown) {
-            if (reveal.shown > itemCount) {   // 日志被清空 → 复位
-                reveal.shown = itemCount
-                revealedCount = itemCount
-            }
-            return@LaunchedEffect
-        }
-        if (reveal.busy) return@LaunchedEffect
-        reveal.busy = true
-        try {
-            while (reveal.shown < itemCount && autoFollow) {
-                var add = 0
-                var finished = false
-                withFrameNanos { now ->
-                    val dt = if (reveal.lastFrame == 0L) FALLBACK_DT
-                    else ((now - reveal.lastFrame) / 1_000_000_000f).coerceIn(0f, MAX_DT)
-                    reveal.lastFrame = now
-                    val backlog = (itemCount - reveal.shown).toFloat()
-                    if (backlog <= 0f) { finished = true; return@withFrameNanos }
-                    // 背压：跟随引擎滞后越大，揭示越慢（0.55x ~ 1.0x）
-                    val bp = backpressure(lazyState, reveal.shown, itemCount)
+    // ② 常驻双引擎：揭示 + 跟随，一个协程，永不 cancel（key 只含 lazyState）。
+    // ★ itemCount 必须经 rememberUpdatedState：LaunchedEffect(lazyState) 的 lambda
+    //   在首次组合时捕获参数值，不随重组更新 → 引擎会一直用旧的 itemCount。
+    val latestCount by rememberUpdatedState(itemCount)
+    LaunchedEffect(lazyState) {
+        while (true) {
+            val target = latestCount
+            var step = 0f
+            var add = 0
+            withFrameNanos { now ->
+                // ---------- 揭示引擎 ----------
+                val dtR = if (lastRevealFrame == 0L) FALLBACK_DT
+                else ((now - lastRevealFrame) / 1_000_000_000f).coerceIn(0f, MAX_DT)
+                lastRevealFrame = now
+                val backlog = (target - revealed).coerceAtLeast(0)
+                if (backlog > 0) {
+                    // 背压：跟随引擎滞后越大，揭示越慢
+                    val bp = backpressure(lazyState)
                     // v = 90 + backlog^1.25 × P（P 归一到 1 条/秒量级）
-                    val v = REVEAL_BASE * 0.02f + backlog.pow(REVEAL_POW) * 1.5f
-                    reveal.acc += v * bp * dt
-                    add = reveal.acc.toInt()
-                    if (add > 0) reveal.acc -= add
+                    val v = REVEAL_BASE * 0.02f + backlog.toFloat().pow(REVEAL_POW) * 1.5f
+                    reveal[0] += v * bp * dtR
+                    add = reveal[0].toInt()
+                    if (add > 0) reveal[0] -= add
+                } else {
+                    reveal[0] = 0f
                 }
-                if (add > 0) {
-                    reveal.shown = (reveal.shown + add).coerceAtMost(itemCount)
-                    revealedCount = reveal.shown
-                }
-                if (finished) break
-            }
-        } finally {
-            reveal.busy = false
-        }
-    }
 
-    // ③ 弹簧跟随引擎（与老叟同款，状态在 remember 里跨重启存活）。
-    LaunchedEffect(lazyState, itemCount) {
-        if (itemCount <= 0) return@LaunchedEffect
-        if (spring.busy) return@LaunchedEffect
-        spring.busy = true
-        try {
-            while (autoFollow) {
-                var step = 0f
-                var done = false
-                withFrameNanos { now ->
-                    val dt = if (spring.lastFrame == 0L) FALLBACK_DT
-                    else ((now - spring.lastFrame) / 1_000_000_000f).coerceIn(0f, MAX_DT)
-                    spring.lastFrame = now
-                    val info = lazyState.layoutInfo
-                    val last = info.visibleItemsInfo.lastOrNull()
-                    if (last == null) { done = true; return@withFrameNanos }
+                // ---------- 弹簧跟随引擎 ----------
+                val info = lazyState.layoutInfo
+                val last = info.visibleItemsInfo.lastOrNull()
+                if (last != null) {
                     val atEnd = last.index >= info.totalItemsCount - 1
                     val remaining = if (atEnd) {
                         ((last.offset + last.size) - info.viewportEndOffset).toFloat()
                     } else {
                         info.viewportEndOffset.toFloat()
                     }
-                    if (remaining <= REST_DIST) {
+                    if (remaining > REST_DIST && autoFollow) {
+                        val dtS = if (spring.lastFrame == 0L) FALLBACK_DT
+                        else ((now - spring.lastFrame) / 1_000_000_000f).coerceIn(0f, MAX_DT)
+                        spring.lastFrame = now
+                        val a = (SPRING_K * remaining - SPRING_C * spring.v) / SPRING_M
+                        spring.v += a * dtS
+                        step = (spring.v * dtS).coerceAtMost(remaining)
+                    } else {
                         spring.v = 0f
-                        done = true
-                        return@withFrameNanos
                     }
-                    val a = (SPRING_K * remaining - SPRING_C * spring.v) / SPRING_M
-                    spring.v += a * dt
-                    step = (spring.v * dt).coerceAtMost(remaining)
                 }
-                if (step >= MIN_STEP) {
-                    selfScroll.on = true
-                    runCatching { lazyState.scrollBy(step) }
-                    selfScroll.on = false
-                }
-                if (done) break
             }
-        } finally {
-            spring.busy = false
+            if (add > 0) {
+                revealed = (revealed + add).coerceAtMost(itemCount)
+            }
+            if (step >= MIN_STEP) {
+                selfScroll.on = true
+                runCatching { lazyState.scrollBy(step) }
+                selfScroll.on = false
+            }
         }
     }
 
-    // 把已揭示条数交给调用方（用于 slice logs）
-    return if (reveal.shown <= 0) itemCount else reveal.shown.coerceAtMost(itemCount)
+    // ③ itemCount 变小（清空日志）→ revealed 复位
+    LaunchedEffect(itemCount) {
+        if (itemCount < revealed) revealed = itemCount
+    }
+
+    // ④ 揭示引擎的返回值：直接给 revealed（0 就是 0，慢慢揭示）。
+    //   只有 itemCount 本身是 0 时才返回 0。
+    return revealed.coerceAtMost(itemCount)
 }
 
 /**
  * 背压系数：跟随引擎的视觉滞后（视口底到列表尾的距离）越大，揭示越慢。
  * 1.0 = 无滞后；0.55 = 滞后已到视口高度（兜底下限）。
  */
-private fun backpressure(state: LazyListState, shown: Int, total: Int): Float {
+private fun backpressure(state: LazyListState): Float {
     val info = state.layoutInfo
     val last = info.visibleItemsInfo.lastOrNull() ?: return BACKPRESSURE_MIN
     val lag = ((last.offset + last.size) - info.viewportEndOffset).toFloat()

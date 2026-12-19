@@ -47,10 +47,32 @@ object PythonRuntime {
     /** stdlib 解压目录（filesDir/pyroot）。 */
     fun rootDir(ctx: Context): File = File(ctx.filesDir, "pyroot")
 
-    /** 解压 assets/pyroot.zip → filesDir/pyroot（只做一次）。 */
+    /** 版本戳文件：APK 升级（lastUpdateTime/versionCode 变化）时重解压。 */
+    private const val VER_FILE = ".pyroot_ver"
+
+    private fun appStamp(ctx: Context): String = runCatching {
+        @Suppress("DEPRECATION")
+        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        "${pi.versionCode}_${pi.lastUpdateTime}"
+    }.getOrDefault("0")
+
+    /**
+     * 解压 assets/pyroot.zip → filesDir/pyroot。
+     *
+     * ★ 2026-12-19 修：原来只判断 `os.py` 存在就返回 → 装了新 APK（pyroot.zip 内容
+     *   变了，比如 jmcomic 2.7.16 → 2.6.18）仍然用旧解压目录，设备上继续跑旧包。
+     *   现在用「APK 安装时间戳」做版本戳，不一致就重解压。
+     */
     fun ensureRoot(ctx: Context): File? {
         val dest = rootDir(ctx)
-        if (File(dest, "lib/python3.14/os.py").exists()) return dest
+        val stamp = appStamp(ctx)
+        val verFile = File(dest, VER_FILE)
+        if (File(dest, "lib/python3.14/os.py").exists() &&
+            verFile.exists() && verFile.readText() == stamp
+        ) {
+            return dest
+        }
+        AppLog.i(TAG, "pyroot 版本戳不一致（旧=${runCatching { verFile.readText() }.getOrNull() ?: "无"} 新=$stamp）→ 重新解压")
         return runCatching {
             if (dest.exists()) dest.deleteRecursively()
             dest.mkdirs()
@@ -71,7 +93,8 @@ object PythonRuntime {
                     }
                 }
             }
-            AppLog.i(TAG, "Python stdlib 已解压：${dest.absolutePath}")
+            verFile.writeText(stamp)
+            AppLog.i(TAG, "Python stdlib 已解压：${dest.absolutePath}（stamp=$stamp）")
             dest
         }.getOrElse {
             AppLog.e(TAG, "Python stdlib 解压失败：${it.message}", it)
