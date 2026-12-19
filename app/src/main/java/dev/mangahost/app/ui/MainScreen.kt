@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -31,8 +33,15 @@ import dev.mangahost.app.core.AppLog
 import dev.mangahost.app.core.HostOrchestrator
 import dev.mangahost.app.core.RepoStore
 import dev.mangahost.app.core.Repositories
+import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Download
+import top.yukonga.miuix.kmp.icon.extended.Ok
+import top.yukonga.miuix.kmp.icon.extended.Play
+import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -107,25 +116,47 @@ fun MainScreen() {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column {
-                            MiuixText(
-                                text = (if (isSelected) "● " else "○ ") + r.title,
-                                fontSize = 13.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) MiuixTheme.colorScheme.primary
-                                else MiuixTheme.colorScheme.onSurfaceContainer,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = MiuixIcons.Regular.Ok,
+                                        contentDescription = "已选择",
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MiuixTheme.colorScheme.primary,
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                MiuixText(
+                                    text = r.title,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) MiuixTheme.colorScheme.primary
+                                    else MiuixTheme.colorScheme.onSurfaceContainer,
+                                )
+                            }
                             MiuixText(
                                 text = r.language + (if (r.runnable) "" else "（仅拉取）"),
                                 fontSize = 10.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
                             )
                         }
-                        MiuixText(
-                            text = if (isFetched) "已拉取" else "未拉取",
-                            fontSize = 11.sp,
-                            color = if (isFetched) MiuixTheme.colorScheme.primary
-                            else MiuixTheme.colorScheme.onSurfaceContainerVariant,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isFetched) {
+                                Icon(
+                                    imageVector = MiuixIcons.Regular.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MiuixTheme.colorScheme.primary,
+                                )
+                                Spacer(Modifier.width(3.dp))
+                            }
+                            MiuixText(
+                                text = if (isFetched) "已拉取" else "未拉取",
+                                fontSize = 11.sp,
+                                color = if (isFetched) MiuixTheme.colorScheme.primary
+                                else MiuixTheme.colorScheme.onSurfaceContainerVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -155,14 +186,22 @@ fun MainScreen() {
         // ---- 3) 一键起服务 ----
         val busy = HostOrchestrator.state is HostOrchestrator.State.Fetching ||
             HostOrchestrator.state is HostOrchestrator.State.Starting
-        TextButton(
-            text = if (busy) "处理中…" else "一键起服务",
+        Button(
             onClick = {
                 HostOrchestrator.startOneClick(context, selectedRepo, sourceMode)
                 fetchedVersion++
             },
             modifier = Modifier.fillMaxWidth(),
-        )
+            enabled = !busy,
+        ) {
+            Icon(
+                imageVector = if (busy) MiuixIcons.Regular.Refresh else MiuixIcons.Regular.Play,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            MiuixText(text = if (busy) "处理中…" else "一键起服务", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        }
 
         // ---- 4) 状态 ----
         when (val s = HostOrchestrator.state) {
