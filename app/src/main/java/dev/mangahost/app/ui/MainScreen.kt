@@ -1,5 +1,6 @@
 package dev.mangahost.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,6 +26,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +38,7 @@ import dev.mangahost.app.core.HostOrchestrator
 import dev.mangahost.app.core.RepoStore
 import dev.mangahost.app.core.Repositories
 import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
@@ -55,7 +60,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  *   5) 日志框（丝滑滚动，与「逆向系老叟」同款）
  */
 @Composable
-fun MainScreen() {
+fun MainScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
 
     // 选中的仓库（默认 venera-source）
@@ -67,13 +72,18 @@ fun MainScreen() {
     val fetched = remember(fetchedVersion) {
         Repositories.ALL.filter { RepoStore.isFetched(context, it.id) }
     }
-    // 日志
+    // 日志：150ms 轮询（老叟的 600ms 对「整批一起到」的场景太粗，
+    // 一次给弹簧塞十几行会猛冲；缩短间隔让 itemCount 变化更细、更连贯）
     var logs by remember { mutableStateOf(AppLog.snapshot()) }
+    var lastLogSize by remember { mutableIntStateOf(-1) }
     LaunchedEffect(Unit) {
         while (true) {
-            kotlinx.coroutines.delay(600)
+            kotlinx.coroutines.delay(150)
             val fresh = AppLog.snapshot()
-            if (fresh.size != logs.size) logs = fresh
+            if (fresh.size != lastLogSize) {
+                lastLogSize = fresh.size
+                logs = fresh
+            }
         }
     }
 
@@ -82,7 +92,7 @@ fun MainScreen() {
     AutoFollowScrollLazy(lazyState = listState, itemCount = logs.size)
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -110,8 +120,13 @@ fun MainScreen() {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (isSelected) MiuixTheme.colorScheme.primaryContainer
+                                else Color.Transparent
+                            )
                             .clickable { selectedRepo = r.id }
-                            .padding(vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -141,6 +156,15 @@ fun MainScreen() {
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isSelected) {
+                                MiuixText(
+                                    text = "已选",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MiuixTheme.colorScheme.primary,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
                             if (isFetched) {
                                 Icon(
                                     imageVector = MiuixIcons.Regular.Download,
@@ -273,5 +297,13 @@ private fun SelectableRow(label: String, value: String) {
 
 @Composable
 private fun SourceChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    TextButton(text = label, onClick = onClick)
+    if (selected) {
+        TextButton(
+            text = label,
+            onClick = onClick,
+            colors = ButtonDefaults.textButtonColorsPrimary(),
+        )
+    } else {
+        TextButton(text = label, onClick = onClick)
+    }
 }
