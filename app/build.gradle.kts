@@ -4,6 +4,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+import java.util.Properties
+
 android {
     namespace = "dev.mangahost.app"
     compileSdk = 37
@@ -22,7 +24,7 @@ android {
         //   唯一真相源是仓库根 `version.properties`（versionName=N1、versionCode=10001）；
         //   CI 与本地构建读同一文件，发布时 tag / release 名也用 versionName（见 workflow）。
         //   versionCode 必须单调递增（Android 升级判定），Nn = 10000 + n。
-        val verProps = java.util.Properties().apply {
+        val verProps = Properties().apply {
             rootProject.file("version.properties").inputStream().use { load(it) }
         }
         val verCode = verProps.getProperty("versionCode").trim().toInt()
