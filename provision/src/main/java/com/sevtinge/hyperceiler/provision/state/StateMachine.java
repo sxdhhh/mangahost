@@ -192,8 +192,13 @@ public class StateMachine {
     public void transitToNext() {
         AndroidLog.d("Provision_DefaultActivity", "transitToNext mCurrentState is " + this.mCurrentState);
         State nextState = getNextAvailableState(mCurrentState);
-        boolean deferStartupLeaveForPermission = mCurrentState instanceof StartupState && nextState instanceof PermissionState;
-        if (!deferStartupLeaveForPermission) {
+        // [MangaHost] 原版只特判「Startup → Permission」：StartupFragment 点下一步是两步：
+        // 先 run(-1) 推进状态机，再 enterCurrentState(activityOptions) 用 scale-up 动画拉起下一页。
+        // 这一跳必须把 onLeave/onEnter 都推迟，否则下一页会被启动两次。
+        // 原版 PermissionState 被我们跳过 → 下一页变成 Terms，特判失效 → Terms 被
+        // onEnter + enterCurrentState 各拉一次，叠两层相同页面（用户要点两次「同意并继续」）。
+        boolean deferStartupTransition = mCurrentState instanceof StartupState && nextState != null;
+        if (!deferStartupTransition) {
             mCurrentState.onLeave();
         }
         if (nextState == null) {
@@ -204,10 +209,8 @@ public class StateMachine {
         }
         mStateStack.add(mCurrentState);
         mCurrentState = nextState;
-
-        if (mCurrentState instanceof PermissionState) {
-            AndroidLog.d(TAG, "transitToNext: PermissionState");
-            //OobeUtils.checkAndActivateEsimAfterFactoryReset(mContext);
+        if (deferStartupTransition || mCurrentState instanceof PermissionState) {
+            AndroidLog.d(TAG, "transitToNext: deferred to Startup scale-up anim -> " + mCurrentState);
         } else {
             mCurrentState.onEnter(mCurrentState.canBackTo(), true);
             ((DefaultActivity) mContext).overridePendingTransition(R.anim.provision_slide_in_right, R.anim.provision_slide_out_left);

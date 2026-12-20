@@ -1,6 +1,13 @@
 package dev.mangahost.app.ui
 
 import androidx.compose.animation.animateColorAsState
+import top.yukonga.miuix.kmp.icon.extended.Ok
+import top.yukonga.miuix.kmp.icon.extended.Download
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -59,7 +66,6 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Pause
 import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.icon.extended.Refresh
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -88,28 +94,119 @@ fun HomePage(modifier: Modifier = Modifier) {
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // ---- 启动选项（上游仓库 / 源）：从设置页移回主页 ----
+            // ---- 启动选项（上游仓库 / 源）：恢复旧版自绘样式 ----
+            val contextRepo = LocalContext.current
+            var fetchedVersion by remember { mutableIntStateOf(0) }
+            val fetched = remember(fetchedVersion) {
+                Repositories.ALL.filter { dev.mangahost.app.core.RepoStore.isFetched(contextRepo, it.id) }
+            }
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
-                OverlayDropdownPreference(
-                    items = Repositories.ALL.map { it.title },
-                    selectedIndex = Repositories.ALL.indexOfFirst { it.id == AppSettings.selectedRepoId }
-                        .coerceAtLeast(0),
-                    title = "上游仓库",
-                    summary = "选哪个仓库就启哪个服务",
-                    onSelectedIndexChange = { index ->
-                        Repositories.ALL.getOrNull(index)?.let { AppSettings.selectedRepoId = it.id }
-                    },
-                )
-                OverlayDropdownPreference(
-                    items = HostOrchestrator.SourceMode.entries.map { it.label },
-                    selectedIndex = HostOrchestrator.SourceMode.entries.indexOf(AppSettings.sourceMode)
-                        .coerceAtLeast(0),
-                    title = "源",
-                    summary = "上游仓库从官方源或镜像源拉取",
-                    onSelectedIndexChange = { index ->
-                        HostOrchestrator.SourceMode.entries.getOrNull(index)?.let { AppSettings.sourceMode = it }
-                    },
-                )
+                Column(
+                    Modifier
+                        .padding(12.dp)
+                        .heightIn(max = 240.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    MiuixText(
+                        text = "仓库（bandcomic 作者的 8 个源，选哪个启哪个）",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurfaceContainer,
+                    )
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        for (r in Repositories.ALL) {
+                            val isFetched = fetched.any { it.id == r.id }
+                            val isSelected = AppSettings.selectedRepoId == r.id
+                            val rowBg by animateColorAsState(
+                                targetValue = if (isSelected) MiuixTheme.colorScheme.primaryContainer else Color.Transparent,
+                                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                                label = "repoRowBg",
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(rowBg)
+                                    .clickable { AppSettings.selectedRepoId = r.id }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = MiuixIcons.Regular.Ok,
+                                                contentDescription = "已选择",
+                                                modifier = Modifier.size(14.dp),
+                                                tint = MiuixTheme.colorScheme.primary,
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                        }
+                                        MiuixText(
+                                            text = r.title,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isSelected) MiuixTheme.colorScheme.primary
+                                            else MiuixTheme.colorScheme.onSurfaceContainer,
+                                        )
+                                    }
+                                    MiuixText(
+                                        text = r.language,
+                                        fontSize = 10.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (isSelected) {
+                                        MiuixText(
+                                            text = "已选",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MiuixTheme.colorScheme.primary,
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    if (isFetched) {
+                                        Icon(
+                                            imageVector = MiuixIcons.Regular.Download,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(13.dp),
+                                            tint = MiuixTheme.colorScheme.primary,
+                                        )
+                                        Spacer(Modifier.width(3.dp))
+                                    }
+                                    MiuixText(
+                                        text = if (isFetched) "已拉取" else "未拉取",
+                                        fontSize = 11.sp,
+                                        color = if (isFetched) MiuixTheme.colorScheme.primary
+                                        else MiuixTheme.colorScheme.onSurfaceContainerVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // ---- 源模式：恢复旧版 SourceChip 双选 ----
+            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
+                Column(Modifier.padding(12.dp)) {
+                    MiuixText(
+                        text = "源",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurfaceContainer,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SourceChip("官方源", AppSettings.sourceMode == HostOrchestrator.SourceMode.OFFICIAL) {
+                            AppSettings.sourceMode = HostOrchestrator.SourceMode.OFFICIAL
+                        }
+                        SourceChip("镜像源", AppSettings.sourceMode == HostOrchestrator.SourceMode.MIRROR) {
+                            AppSettings.sourceMode = HostOrchestrator.SourceMode.MIRROR
+                        }
+                    }
+                }
             }
             // ---- 启动 / 停止 ----
             val busy = HostOrchestrator.state is HostOrchestrator.State.Fetching ||
@@ -356,4 +453,27 @@ private fun SelectableRow(label: String, value: String) {
             )
         }
     }
+}
+
+/** 源模式双选芯片（旧版样式，选中/未选中底色与文字色平滑过渡）。 */
+@Composable
+private fun SourceChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.secondaryVariant,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "chipBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSecondaryVariant,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "chipFg",
+    )
+    TextButton(
+        text = label,
+        onClick = onClick,
+        colors = ButtonDefaults.textButtonColors(
+            color = bg,
+            textColor = fg,
+        ),
+    )
 }
