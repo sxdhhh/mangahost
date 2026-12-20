@@ -27,13 +27,17 @@ android {
     }
 
     signingConfigs {
-        // release 用 debug 签名兜底（CI 无私有 keystore）。
-        // debug 签名是 androiddebugkey，所有人都能重签同名包 —— 但对本应用无妨。
+        // [2026-12-20] 自签证书（与手表端「腕上漫画」RPK 同一张可自签证书）——
+        // 小米运动健康要求手机 APK 的签名指纹 == 手表 RPK 的签名指纹
+        // （否则 Status.RESULT_SIGNATURE_VERIFY_FAILED = fingerprint verify failed）。
+        // RPK 用 bandcomic/sign/release/{private,certificate}.pem 自签，
+        // 指纹 SHA-1 30:B5:E9:B2:26:12:6E:72:E6:B2:87:08:62:46:93:D0:78:1D:81:32。
+        // APK 用同一把私钥转出的 PKCS12（keystore/mangahost.jks），指纹即一致。
         create("ciRelease") {
-            storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            storeFile = file("../keystore/mangahost.jks")
+            storePassword = "mangahost"
+            keyAlias = "mangahost"
+            keyPassword = "mangahost"
         }
     }
 
