@@ -178,7 +178,7 @@ private fun ComicList() {
     }
 }
 
-/** 封面：`data:image/*;base64,...` → 48dp 缩略图；无封面用 icon 占位。 */
+/** 封面：data:image/…;base64,… → 48dp 缩略图；无封面用 icon 占位。 */
 @Composable
 private fun CoverThumb(cover: String?) {
     val bitmap: ImageBitmap? = remember(cover) { decodeCover(cover) }
