@@ -79,6 +79,20 @@ object WatchSync {
         private set
     var deviceStatus: String by mutableStateOf("尚未取得设备书架快照")
         private set
+
+    /**
+     * 手表快应用设置里的 `preferBridge`（从 hs_pong.settings 读）。
+     *
+     * 手表 `@system.fetch` 直连手机 HTTP 需要「手表能访问到手机地址」（同一局域网/热点）；
+     * 访问不到时（手机只有移动数据、wlan 关闭）只能让手表开网桥（preferBridge=true）
+     * → `interconnfetch` 把请求经 interconnect 发回手机，由 [handleFetch] 做 HTTP。
+     */
+    var watchPreferBridge: Boolean? by mutableStateOf(null)
+        private set
+
+    /** 本次 /config 下发的 apiUrl 是否被改写过（回环 → 手机 LAN 地址）。 */
+    var catalogRewritten: Boolean by mutableStateOf(false)
+        private set
     var syncStatus: String by mutableStateOf("")
         private set
     /** 删除请求进度（UI 显示；对话框取消时可回写「已取消」）。 */
@@ -232,7 +246,7 @@ object WatchSync {
                     val key = keys.next()
                     val raw = obj.optJSONObject(key) ?: continue
                     val name = raw.optString("name", key)
-                    val apiUrl = raw.optString("apiUrl", "")
+                    val apiUrl = rewriteLoopback(raw.optString("apiUrl", ""))
                     val detail = raw.optString("detailPath", "")
                     val photo = raw.optString("photoPath", "")
                     val search = raw.optString("searchPath", "")
@@ -255,6 +269,24 @@ object WatchSync {
                 log("读取 /config 失败：${t.message}")
             }
         }.start()
+    }
+
+    /**
+     * 手表的 `127.0.0.1` 是手表自己，不是手机。`/config` 里的 apiUrl 若指向回环
+     * （本机服务就是 `http://127.0.0.1:<port>`），改写成手机局域网地址（Ready.lanUrl），
+     * 这样手表直连模式才可达；没有 LAN 地址时保留原样并标记（看门狗输出提示）。
+     */
+    private fun rewriteLoopback(apiUrl: String): String {
+        val u = runCatching { java.net.URL(apiUrl) }.getOrNull() ?: return apiUrl
+        val host = u.host.lowercase()
+        if (host != "127.0.0.1" && host != "localhost" && host != "0.0.0.0" && host != "::1") return apiUrl
+        val ready = HostOrchestrator.state as? HostOrchestrator.State.Ready ?: return apiUrl
+        val lan = ready.lanUrl ?: return apiUrl
+        val lanHost = runCatching { java.net.URL(lan).host }.getOrNull() ?: return apiUrl
+        if (lanHost.isEmpty() || lanHost == host) return apiUrl
+        catalogRewritten = true
+        val portPart = if (u.port > 0) ":${u.port}" else ""
+        return "${u.protocol}://$lanHost$portPart${u.path}"
     }
 
     fun toggleKey(key: String) {
@@ -485,8 +517,12 @@ object WatchSync {
         pingJob?.cancel(false)
         pingJob = null
         handshake = Handshake.READY
-        handshakeMessage = "已握手（腕上漫画已连接）"
-        log("握手成功（收到 hs_pong）")
+        val settings = obj.optJSONObject("settings")
+        val prefer = settings?.optBoolean("preferBridge", false) ?: false
+        watchPreferBridge = prefer
+        handshakeMessage = if (prefer) "已握手（手表已开网桥）"
+        else "已握手（手表直连模式；手表看得到手机地址才能取数据，否则请开网桥）"
+        log("握手成功（收到 hs_pong）preferBridge=$prefer")
     }
 
     private fun onAppDataHeader(obj: JSONObject) {

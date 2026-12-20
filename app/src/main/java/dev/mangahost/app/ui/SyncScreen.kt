@@ -133,6 +133,12 @@ private fun ConnCard(context: android.content.Context) {
             Hint("本机包名：${WearableBridge.hostPackage}")
             WearableBridge.watchAppInstalled?.let { Hint("手表已装腕上漫画：${if (it) "是" else "否"}") }
             Hint(WatchSync.handshakeMessage)
+            WatchSync.watchPreferBridge?.let { prefer ->
+                Hint(
+                    if (prefer) "手表网桥：已开（请求经互联转发，不要求手表能访问手机 HTTP）"
+                    else "手表网桥：未开（直连：要求手表能访问手机地址；手机仅移动数据时请开网桥）"
+                )
+            }
             WearableBridge.lastError?.let { Hint("错误：$it") }
             if (WearableBridge.packageMismatch) {
                 Hint("小米穿戴 SDK 按「本机包名」路由消息，只能投递到手表上同包名的快应用。")
@@ -224,6 +230,7 @@ private fun SyncSection(context: android.content.Context) {
         }
         Panel {
             Body(WatchSync.catalogMessage, 14)
+            if (WatchSync.catalogRewritten) Hint("apiUrl 已从回环（127.0.0.1）改写为手机局域网地址，供手表直连")
             if (WatchSync.syncStatus.isNotEmpty()) Hint(WatchSync.syncStatus)
         }
         if (WatchSync.catalog.isNotEmpty()) {
