@@ -65,6 +65,8 @@ jobs:
         run: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
 
       - name: Build release APK (R8/minify)
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
         run: ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Upload APK artifact
@@ -81,3 +83,15 @@ jobs:
           name: MangaHost v${{ github.run_number }}
           files: app/build/outputs/apk/release/*.apk
           generate_release_notes: true
+          body: |
+            MangaHost v${{ github.run_number }}（自动构建于 ${{ github.sha }}）
+
+            ## 更新内容
+            ${{ github.event.head_commit.message }}
+
+            ## 本次产物
+            - `app-release.apk`（R8 优化 + 内置 Node / Python 运行时）
+            - 安装后首次启动会进入协议确认引导；每次启动自动检查本页更新。
+
+            ## 交流群
+            QQ 977837130

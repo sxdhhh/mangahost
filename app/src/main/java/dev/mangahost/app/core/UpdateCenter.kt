@@ -1,0 +1,323 @@
+package dev.mangahost.app.core
+
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * 更新检查 + 公告中心。
+ *
+ * ## 需求（2026-12-20，用户）
+ *  - **每次启动自动**从 GitHub 拉取「公告」与「release 情况」；
+ *  - **优先镜像源**（GitHub 官方在部分网络下不通）；
+ *  - 发现有更新 → 弹窗显示「更新内容」（release body），带更新按钮：
+ *    打开浏览器下载 / 直接下载（可展开选 官方源 / 镜像源）/ 取消；
+ *  - 公告弹窗：「不再提醒」仅在**公告未更新**时生效（公告 version 变了要再提醒），
+ *    另有「我知道了！」；
+ *  - 每次发 release 都写更新内容 → 直接读 GitHub release 的 `body`。
+ *
+ * ## 源顺序（镜像优先）
+ * 公告 `announcement.json`：
+ *   1. `https://ghproxy.net/https://raw.githubusercontent.com/...`
+ *   2. `https://gh-proxy.com/https://raw.githubusercontent.com/...`
+ *   3. `https://raw.githubusercontent.com/...`（官方兜底）
+ * Release 列表：
+ *   1. `https://api.github.com/repos/.../releases?per_page=3`（API 只认官方 host；
+ *      镜像对其转发不稳定，仍作为第一档，失败再试镜像）
+ *   2. `https://ghproxy.net/https://api.github.com/...`
+ *   3. `https://gh-proxy.com/https://api.github.com/...`
+ *
+ * 结果缓存进 SharedPreferences：断网时读上次缓存，不弹窗。
+ */
+object UpdateCenter {
+    private const val TAG = "Update"
+    private const val PREFS = "update_center"
+
+    /** 仓库（sxd 的 mangahost）。 */
+    const val OWNER = "sxdhhh"
+    const val REPO = "mangahost"
+
+    /** 公告 JSON 路径（仓库根）。 */
+    private const val ANNOUNCEMENT_PATH = "announcement.json"
+
+    private const val RAW_BASE = "https://raw.githubusercontent.com/$OWNER/$REPO/main"
+    private const val API_BASE = "https://api.github.com/repos/$OWNER/$REPO"
+
+    private val MIRRORS = listOf(
+        "https://ghproxy.net/",
+        "https://gh-proxy.com/",
+    )
+
+    /** 一条公告。 */
+    data class Announcement(
+        val version: String,
+        val title: String,
+        val body: String,
+    )
+
+    /** 一个 release。 */
+    data class ReleaseInfo(
+        val tagName: String,
+        val name: String,
+        val body: String,
+        val htmlUrl: String,
+        val apkUrl: String?,
+        val apkSize: Long,
+        val versionCode: Int,
+    )
+
+    /** 本应用当前版本（由调用方从 BuildConfig 传入，避免 core 依赖 BuildConfig）。 */
+    private var currentVersionCode: Int = 1
+    private var currentVersionName: String = "1.0.0"
+
+    fun init(ctx: Context, versionCode: Int, versionName: String) {
+        currentVersionCode = versionCode
+        currentVersionName = versionName
+        prefs = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    }
+
+    private var prefs: SharedPreferences? = null
+
+    private fun p(): SharedPreferences? = prefs
+
+    /** 已「不再提醒」的公告版本。 */
+    private const val K_ANNOUNCE_SILENCED = "announce_silenced_version"
+    /** 上次已提示过的「最新 release tag」。 */
+    private const val K_LAST_RELEASE_TAG = "last_release_tag"
+    /** 缓存：上次拉到的公告 JSON。 */
+    private const val K_CACHE_ANNOUNCE = "cache_announce"
+    /** 缓存：上次拉到的 release JSON。 */
+    private const val K_CACHE_RELEASE = "cache_release"
+
+    /** 拉取结果（UI 消费）。 */
+    sealed interface Result {
+        data object Idle : Result
+        data object Loading : Result
+        /** 拉到且**有更新**（公告或 release）。 */
+        data class Available(
+            val announcement: Announcement?,
+            val release: ReleaseInfo?,
+            val updateAvailable: Boolean,
+        ) : Result
+        /** 拉取失败（网络问题）；断网时用缓存 → 不弹。 */
+        data class Failed(val message: String) : Result
+    }
+
+    /**
+     * 拉一次（阻塞，放 IO 线程调）。
+     *
+     * 返回 [Result]；同时把「是否该弹窗」的语义算好：
+     *  - `announcement` 非空且 version != 已静音版本 → 该弹公告；
+     *  - `release` 非空且 release.versionCode > currentVersionCode → 该弹更新；
+     *  - `updateAvailable` = release 有更新。
+     */
+    fun check(): Result {
+        val announceRaw = fetchFirst(buildList {
+            MIRRORS.forEach { add(it + RAW_BASE + "/$ANNOUNCEMENT_PATH") }
+            add("$RAW_BASE/$ANNOUNCEMENT_PATH")
+        })
+        val releaseRaw = fetchFirst(buildList {
+            add("$API_BASE/releases?per_page=3")
+            MIRRORS.forEach { add(it + "$API_BASE/releases?per_page=3") }
+        })
+
+        if (announceRaw == null && releaseRaw == null) {
+            // 全失败：用缓存（若正好缓存是空，就返回 Failed）
+            val cA = p()?.getString(K_CACHE_ANNOUNCE, null)
+            val cR = p()?.getString(K_CACHE_RELEASE, null)
+            if (cA == null && cR == null) return Result.Failed("网络不可用")
+            return buildResult(cA, cR)
+        }
+        if (announceRaw != null) p()?.edit()?.putString(K_CACHE_ANNOUNCE, announceRaw)?.apply()
+        if (releaseRaw != null) p()?.edit()?.putString(K_CACHE_RELEASE, releaseRaw)?.apply()
+        return buildResult(
+            announceRaw ?: p()?.getString(K_CACHE_ANNOUNCE, null),
+            releaseRaw ?: p()?.getString(K_CACHE_RELEASE, null),
+        )
+    }
+
+    private fun buildResult(announceJson: String?, releaseJson: String?): Result {
+        val announcement = parseAnnouncement(announceJson)
+        val release = parseLatestRelease(releaseJson)
+        val updateAvailable = release != null && release.versionCode > currentVersionCode
+        return Result.Available(announcement, release, updateAvailable)
+    }
+
+    /** 公告是否该弹（版本变了或没静音过）。 */
+    fun shouldShowAnnouncement(a: Announcement?): Boolean {
+        if (a == null || a.version.isBlank()) return false
+        val silenced = p()?.getString(K_ANNOUNCE_SILENCED, null)
+        return silenced != a.version
+    }
+
+    /** 用户点了「不再提醒」：只记录这一版公告。 */
+    fun silenceAnnouncement(a: Announcement) {
+        p()?.edit()?.putString(K_ANNOUNCE_SILENCED, a.version)?.apply()
+        AppLog.i(TAG, "公告已静音：version=${a.version}")
+    }
+
+    /** 用户点了「我知道了！」：不静音，下次仍可能弹（若没更新就不弹了？——不，保持在 shouldShow 里判断） */
+    fun acknowledgeAnnouncement(a: Announcement) {
+        // 按用户要求：「不再提醒」才是不再提醒；「我知道了」只是这次关掉 → 记录已读版本
+        p()?.edit()?.putString(K_ANNOUNCE_SILENCED, a.version)?.apply()
+        AppLog.i(TAG, "公告已确认：version=${a.version}")
+    }
+
+    // ---------------- 解析 ----------------
+
+    private fun parseAnnouncement(json: String?): Announcement? {
+        if (json.isNullOrBlank()) return null
+        return runCatching {
+            val o = JSONObject(json)
+            Announcement(
+                version = o.optString("version", "1"),
+                title = o.optString("title", ""),
+                body = o.optString("body", ""),
+            )
+        }.getOrNull()
+    }
+
+    private fun parseLatestRelease(json: String?): ReleaseInfo? {
+        if (json.isNullOrBlank()) return null
+        return runCatching {
+            val arr = JSONArray(json)
+            if (arr.length() == 0) return null
+            val o = arr.getJSONObject(0)
+            val tag = o.optString("tag_name", "")
+            val assets = o.optJSONArray("assets")
+            var apkUrl: String? = null
+            var apkSize = 0L
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val a = assets.getJSONObject(i)
+                    val nm = a.optString("name", "")
+                    if (nm.endsWith(".apk")) {
+                        apkUrl = a.optString("browser_download_url", null)
+                        apkSize = a.optLong("size", 0)
+                        break
+                    }
+                }
+            }
+            ReleaseInfo(
+                tagName = tag,
+                name = o.optString("name", tag),
+                body = o.optString("body", ""),
+                htmlUrl = o.optString("html_url", ""),
+                apkUrl = apkUrl,
+                apkSize = apkSize,
+                versionCode = parseVersionCode(tag),
+            )
+        }.getOrNull()
+    }
+
+    /** v16 → 16；v3.141.12 → 3（取第一个数字段用于比较）。 */
+    private fun parseVersionCode(tag: String): Int {
+        val digits = tag.filter { it.isDigit() || it == '.' }.trim('.')
+        if (digits.isEmpty()) return 0
+        val firstSeg = digits.split('.').firstOrNull() ?: return 0
+        return firstSeg.toIntOrNull() ?: 0
+    }
+
+    // ---------------- 网络 ----------------
+
+    /**
+     * 依次尝试多个 URL，返回第一个成功（HTTP 200）的正文。
+     * 单次超时 8s，全部失败返回 null。
+     */
+    private fun fetchFirst(urls: List<String>): String? {
+        for (u in urls) {
+            val body = runCatching { httpGet(u) }.getOrNull()
+            if (body != null) {
+                AppLog.i(TAG, "拉取成功：$u")
+                return body
+            }
+        }
+        return null
+    }
+
+    private fun httpGet(url: String): String? {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8000
+            readTimeout = 8000
+            requestMethod = "GET"
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "mangahost/$currentVersionName")
+        }
+        try {
+            val code = conn.responseCode
+            if (code != 200) return null
+            return conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }
+
+    // ---------------- 下载（直接下载用） ----------------
+
+    /**
+     * 下载 APK 到 `ctx.cacheDir/mangahost-update.apk`。
+     *
+     * @param mirror 是否走镜像（优先镜像；false 走官方）
+     * @param onProgress (已下载字节, 总字节)
+     * @return 文件；失败 null
+     */
+    suspend fun downloadApk(
+        ctx: Context,
+        release: ReleaseInfo,
+        mirror: Boolean,
+        // suspend：下载回调里要切回主线程写 Compose state（见 UpdateDialogs）
+        onProgress: suspend (Long, Long) -> Unit = { _, _ -> },
+    ): java.io.File? {
+        val official = release.apkUrl ?: return null
+        val candidates = if (mirror) {
+            MIRRORS.map { it + official } + official
+        } else {
+            listOf(official) + MIRRORS.map { it + official }
+        }
+        val out = java.io.File(ctx.cacheDir, "mangahost-update.apk")
+        for (u in candidates) {
+            // ★ 不能用 runCatching（它的 block 不是 suspend 上下文，不能调 onProgress）；
+            //   手动 try/catch。
+            var ok = false
+            try {
+                val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10_000
+                    readTimeout = 30_000
+                    // HttpURLConnection 没有 userAgent 属性，必须 setRequestProperty
+                    setRequestProperty("User-Agent", "mangahost/$currentVersionName")
+                }
+                try {
+                    if (conn.responseCode == 200) {
+                        val total = conn.contentLengthLong
+                        conn.inputStream.use { input ->
+                            out.outputStream().use { o ->
+                                val buf = ByteArray(32 * 1024)
+                                var done = 0L
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    o.write(buf, 0, n)
+                                    done += n
+                                    onProgress(done, total)
+                                }
+                            }
+                        }
+                        ok = true
+                    }
+                } finally {
+                    runCatching { conn.disconnect() }
+                }
+            } catch (t: Throwable) {
+                AppLog.w(TAG, "下载失败（$u）：${t.message}")
+            }
+            if (ok && out.length() > 0) {
+                AppLog.i(TAG, "APK 下载完成：$u → ${out.absolutePath}（${out.length()}）")
+                return out
+            }
+        }
+        return null
+    }
+}

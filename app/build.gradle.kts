@@ -12,8 +12,12 @@ android {
         applicationId = "dev.mangahost.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        // ★ 2026-12-20：版本号必须随每次 CI 构建递增，否则 UpdateCenter 无法判断更新
+        //   （此前恒为 1/"1.0.0" → 任何 release 的 vN 都 > 1 → 每次启动都弹更新）。
+        //   CI 传入 BUILD_NUMBER=${{ github.run_number }}；本地默认 1。
+                val buildNumber = (System.getenv("BUILD_NUMBER") ?: "1").toIntOrNull() ?: 1
+        versionCode = buildNumber
+        versionName = "v$buildNumber"
     }
 
     signingConfigs {

@@ -53,6 +53,7 @@ import dev.mangahost.app.core.AppLog
 import dev.mangahost.app.core.HostOrchestrator
 import dev.mangahost.app.core.RepoStore
 import dev.mangahost.app.core.Repositories
+import dev.mangahost.app.core.UpdateCenter
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -62,6 +63,7 @@ import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Download
+import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.icon.extended.Pause
 import top.yukonga.miuix.kmp.icon.extended.Play
@@ -87,18 +89,59 @@ fun MainScreen(modifier: Modifier = Modifier) {
         Repositories.ALL.filter { RepoStore.isFetched(context, it.id) }
     }
 
+    // ---- 关于 / 更新 / 公告 ----
+    var showAbout by remember { mutableStateOf(false) }
+    var updateRelease by remember { mutableStateOf<UpdateCenter.ReleaseInfo?>(null) }
+    var announcement by remember { mutableStateOf<UpdateCenter.Announcement?>(null) }
+
+    // 启动自动检查（后台 IO，不卡首屏）
+    LaunchedEffect(Unit) {
+        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            UpdateCenter.check()
+        }
+        when (result) {
+            is UpdateCenter.Result.Available -> {
+                if (result.updateAvailable && result.release != null) {
+                    updateRelease = result.release
+                }
+                val a = result.announcement
+                if (a != null && UpdateCenter.shouldShowAnnouncement(a)) {
+                    announcement = a
+                }
+            }
+            is UpdateCenter.Result.Failed -> AppLog.w("UI", "更新检查失败：${result.message}")
+            else -> {}
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        MiuixText(
-            text = "漫画宿主",
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = MiuixTheme.colorScheme.onSurface,
-        )
+        // 标题行：左标题 + 右上角「关于」图标（点击弹关于：版本/作者/仓库）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MiuixText(
+                text = "漫画宿主",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = MiuixTheme.colorScheme.onSurface,
+            )
+            Icon(
+                imageVector = MiuixIcons.Regular.Info,
+                contentDescription = "关于",
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { showAbout = true },
+            )
+        }
 
         // ---- 1) 仓库选择 ----
         Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
@@ -331,6 +374,32 @@ fun MainScreen(modifier: Modifier = Modifier) {
 
         // ---- 5) 日志（独立 composable：状态封闭，重组不波及上方卡片） ----
         LogPane(modifier = Modifier.fillMaxWidth().weight(1f))
+    }
+
+    // ---- 弹窗：关于 / 更新 / 公告（Material3 风格） ----
+    if (showAbout) {
+        AboutDialog(
+            versionName = dev.mangahost.app.BuildConfig.VERSION_NAME,
+            onDismiss = { showAbout = false },
+        )
+    }
+    updateRelease?.let { rel ->
+        UpdateDialog(release = rel, onDismiss = { updateRelease = null })
+    }
+    // ★ 2026-12-20：更新弹窗优先；它开着时不同时弹出公告（两个 Material3 Dialog
+    //   会互相覆盖）。更新关掉后 announcement 仍为真，自然会弹出来。
+    if (updateRelease == null) announcement?.let { a ->
+        AnnouncementDialog(
+            announcement = a,
+            onDismiss = {
+                UpdateCenter.acknowledgeAnnouncement(a)
+                announcement = null
+            },
+            onSilence = {
+                UpdateCenter.silenceAnnouncement(a)
+                announcement = null
+            },
+        )
     }
 }
 

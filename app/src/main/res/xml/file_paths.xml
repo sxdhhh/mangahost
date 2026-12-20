@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 「直接下载完调用系统安装器」用 FileProvider 把 cacheDir 下的 APK 暴露成 content:// -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="apk_cache" path="." />
+</paths>
