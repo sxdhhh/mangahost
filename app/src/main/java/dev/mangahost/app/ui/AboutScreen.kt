@@ -36,13 +36,15 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 @Composable
 fun AboutDialog(
     versionName: String,
+    show: Boolean = true,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     WindowDialog(
-        show = true,
+        show = show,
         title = "关于 MangaHost",
         onDismissRequest = onDismiss,
+        onDismissFinished = onDismiss,
         content = {
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 AboutRow("版本", versionName)

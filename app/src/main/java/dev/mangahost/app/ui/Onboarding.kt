@@ -1,10 +1,17 @@
 package dev.mangahost.app.ui
 
 import android.content.Context
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,17 +38,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -52,6 +61,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mangahost.app.R
 import dev.mangahost.app.core.effect.HyperCeilerStartupGlow
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurBlendMode
+import top.yukonga.miuix.kmp.blur.BlurDefaults
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -161,19 +176,77 @@ fun OnboardingHost(
     val ctx = LocalContext.current
     var phase by remember { mutableStateOf(Phase.Startup) }
 
+    // ★ 2026-12-20：点击箭头的「展开」动画（原版 makeScaleUpAnim）
+    //   原版 HyperCeiler 在 StartupFragment 点箭头时调 ActivityOptionsHelper
+    //   .makeScaleUpAnim(nextView, bitmap, x, y, w, color…) —— 把箭头按钮截成
+    //   圆角 bitmap 作为下一屏的起点，下一屏从箭头位置「放大展开」覆盖全屏。
+    //   在 Compose 里等价实现：
+    //     · 记录点击时箭头按钮在屏幕上的中心（点击回调传上来）
+    //     · 下一页用 `graphicsLayer` 从 scale=0.12 → 1.0、alpha 0→1、
+    //       translation 从 「target 位置 → 0」 的起点动画
+    //   同时旧页做「原地从 1.0 缩到 0.92 + 淡出」→ 与原版 scale-up 的观感一致。
+    var pivotX by remember { mutableFloatStateOf(0f) }
+    var pivotY by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(phase) {
         if (phase == Phase.Congratulation) onReachLast()
     }
 
-    when (phase) {
-        Phase.Startup -> StartupPage(onNext = { phase = Phase.Terms })
-        Phase.Terms -> TermsPage(onAgree = { phase = Phase.Congratulation })
-        Phase.Congratulation -> CongratulationPage(
-            onFinish = {
-                OnboardingStore.markDone(ctx)
-                onEnterMain()
-            },
-        )
+    val slideSpec = tween<androidx.compose.ui.unit.IntOffset>(
+        durationMillis = 350,
+        easing = androidx.compose.animation.core.FastOutSlowInEasing,
+    )
+    val fadeSpec = tween<Float>(
+        durationMillis = 350,
+        easing = androidx.compose.animation.core.FastOutSlowInEasing,
+    )
+    // 原版 scale-up：350ms 的 Activity transition；这里用 420ms cubicOut 近似
+    val expandSpec = tween<Float>(
+        durationMillis = 420,
+        easing = androidx.compose.animation.core.FastOutSlowInEasing,
+    )
+    AnimatedContent(
+        targetState = phase,
+        transitionSpec = {
+            if (targetState.ordinal > initialState.ordinal) {
+                // 前进：新页从箭头位置放大展开（scale 0.12→1 + alpha 0→1）
+                //      旧页原地缩小 (1→0.92) + 淡出
+                val enter = androidx.compose.animation.scaleIn(
+                    animationSpec = expandSpec,
+                    initialScale = 0.12f,
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
+                        pivotX.coerceIn(0f, 1f),
+                        pivotY.coerceIn(0f, 1f),
+                    ),
+                ) + fadeIn(fadeSpec)
+                val exit = androidx.compose.animation.scaleOut(
+                    animationSpec = tween(durationMillis = 320, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    targetScale = 0.92f,
+                ) + fadeOut(tween(durationMillis = 320))
+                enter togetherWith exit
+            } else {
+                (slideInHorizontally(slideSpec) { -it } + fadeIn(fadeSpec))
+                    .togetherWith(slideOutHorizontally(slideSpec) { it } + fadeOut(fadeSpec))
+            }
+        },
+        label = "onboarding-phase",
+    ) { p ->
+        when (p) {
+            Phase.Startup -> StartupPage(
+                onNext = { fx, fy ->
+                    // 点击时把箭头按钮中心（屏幕比例 0..1）记下来做展开起点
+                    pivotX = fx
+                    pivotY = fy
+                    phase = Phase.Terms
+                },
+            )
+            Phase.Terms -> TermsPage(onAgree = { phase = Phase.Congratulation })
+            Phase.Congratulation -> CongratulationPage(
+                onFinish = {
+                    OnboardingStore.markDone(ctx)
+                    onEnterMain()
+                },
+            )
+        }
     }
 }
 
@@ -182,7 +255,7 @@ fun OnboardingHost(
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun StartupPage(onNext: () -> Unit) {
+private fun StartupPage(onNext: (Float, Float) -> Unit) {
     // 原版 `mNextClickListener` 的 2000ms 节流
     var lastClick by remember { mutableStateOf(0L) }
 
@@ -193,14 +266,21 @@ private fun StartupPage(onNext: () -> Unit) {
     val textAlpha = remember { Animatable(0f) }
     val btnScale = remember { Animatable(0.9f) }
     val btnAlpha = remember { Animatable(0f) }
-    // ★ 字标/图标的渐变色流动相位（0→1 循环）
-    val shimmer = remember { Animatable(0f) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            shimmer.animateTo(1f, tween(durationMillis = 2400, easing = LinearEasing))
-            shimmer.snapTo(0f)
-        }
+    // ★ 2026-12-20：图标 / 字标的渐变不是静态 linearGradient，而是 miuix 的
+    //   textureBlur：对背景做 blur 后按 3 个 blend 色叠加（官方 AboutPage 同款），
+    //   等价于原版 HyperCeiler 的 MiuiBlurUtils.setViewBlurMode(view,3) +
+    //   addBackgroundBlenderColor x3（docs/memories PRAXIS-only.md 的「图标渐变+透明」）。
+    //   blend 三色直接照抄 AboutPage 浅色分支（0xcc4a4a4a ColorBurn /
+    //   0xff4f4f4f LinearLight / 0xff1af200 Lab）。
+    val backdrop = rememberLayerBackdrop {
+        drawContent()
+    }
+    val logoBlend = remember {
+        listOf(
+            BlendColorEntry(Color(0xcc4a4a4a), BlurBlendMode.ColorBurn),
+            BlendColorEntry(Color(0xff4f4f4f), BlurBlendMode.LinearLight),
+            BlendColorEntry(Color(0xff1af200), BlurBlendMode.Lab),
+        )
     }
 
     // 每段动画在**同一协程里顺序 animateTo**：Animatable.animateTo 互斥，
@@ -229,7 +309,13 @@ private fun StartupPage(onNext: () -> Unit) {
         btnScale.animateTo(1f, tween(durationMillis = 450, easing = Curve.CubicOut))
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.White)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.White)
+            // ★ backdrop 采样层：textureBlur 的「背景」来自这里
+            .layerBackdrop(backdrop),
+    ) {
         // ① 彩色渐变背景（原版 provision_logo_image_bg.webp，centerCrop）
         Image(
             painter = painterResource(R.drawable.mh_startup_bg),
@@ -253,8 +339,11 @@ private fun StartupPage(onNext: () -> Unit) {
             // 原版：weight 30 的空间
             Spacer(Modifier.weight(30f))
 
-            // ③ logo 90dp（原版 logo_image，gravity center）+ 渐变扫光（用户：图标有渐变色动画）
-            Box(
+            // ③ logo 90dp（原版 logo_image，gravity center）
+            //   ★ 渐变 = textureBlur（背景 blur + 3 色 blend），与 AboutPage 同款。
+            Image(
+                painter = painterResource(R.drawable.ic_launcher),
+                contentDescription = "MangaHost",
                 modifier = Modifier
                     .size(90.dp)
                     .graphicsLayer {
@@ -262,29 +351,14 @@ private fun StartupPage(onNext: () -> Unit) {
                         scaleY = logoScale.value
                         alpha = logoAlpha.value
                     }
-                    .clip(RoundedCornerShape(22.dp)),
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_launcher),
-                    contentDescription = "MangaHost",
-                    modifier = Modifier.fillMaxSize(),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    Color(0x00FFFFFF),
-                                    Color(0x66FFFFFF),
-                                    Color(0x00FFFFFF),
-                                ),
-                                start = Offset(-160f + 320f * shimmer.value, 0f),
-                                end = Offset(-40f + 320f * shimmer.value, 0f),
-                            ),
-                        ),
-                )
-            }
+                    .textureBlur(
+                        backdrop = backdrop,
+                        shape = RoundedCornerShape(22.dp),
+                        blurRadius = 150f,
+                        colors = BlurDefaults.blurColors(blendColors = logoBlend),
+                        contentBlendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                    ),
+            )
 
             // 原版：weight 40 的区（字标 top + 按钮 bottom）
             Column(
@@ -295,25 +369,15 @@ private fun StartupPage(onNext: () -> Unit) {
             ) {
                 Spacer(Modifier.height(20.dp))   // 原版 text_logo marginTop 20dp
                 // ④ 渐变字标：原版 320dp × 45.28dp
-                //    ★ 2026-12-20：用户「图标和那个标题是有渐变色动画的」→ 用相位驱动的
-                //      linearGradient（色标沿 x 轴循环扫过），不是静态三色。
+                //   ★ 渐变同样走 textureBlur（blur 背景 + 3 色 blend），与图标一致。
+                //     Text 用白色作内容（DstIn 只保留字形 alpha），实际颜色来自 backdrop。
                 Text(
                     text = "MangaHost",
                     style = TextStyle(
                         fontSize = 44.sp,
                         fontWeight = FontWeight.Bold,
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFFFFFFFF),
-                                Color(0xFFB7C7FF),
-                                Color(0xFFFFFFFF),
-                                Color(0xFFB7C7FF),
-                                Color(0xFFFFFFFF),
-                            ),
-                            start = Offset(-320f + 640f * shimmer.value, 0f),
-                            end = Offset(320f + 640f * shimmer.value, 0f),
-                        ),
                     ),
+                    color = Color.White,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .widthIn(max = 320.dp)
@@ -321,14 +385,34 @@ private fun StartupPage(onNext: () -> Unit) {
                         .graphicsLayer {
                             translationY = textGroupY.value * density
                             alpha = textAlpha.value
-                        },
+                        }
+                        .textureBlur(
+                            backdrop = backdrop,
+                            shape = RoundedCornerShape(8.dp),
+                            blurRadius = 150f,
+                            colors = BlurDefaults.blurColors(blendColors = logoBlend),
+                            contentBlendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                        ),
                 )
                 Spacer(Modifier.weight(1f))
+                // 箭头按钮中心（屏幕比例 0..1）—— 展开动画的 transformOrigin
+                var btnCx by remember { mutableStateOf(0.5f) }
+                var btnCy by remember { mutableStateOf(0.7f) }
                 // ⑤ 圆按钮 70dp + 箭头 29×20（原版 next + next_arrow，next_layout padding 4.5dp）
                 Box(
                     modifier = Modifier
                         .padding(4.5.dp)
                         .size(70.dp)
+                        .onGloballyPositioned { coords ->
+                            val r = coords.boundsInRoot()
+                            val rootSize = coords.findRootCoordinates().size
+                            val w = rootSize.width.toFloat()
+                            val h = rootSize.height.toFloat()
+                            if (w > 0f && h > 0f) {
+                                btnCx = ((r.left + r.right) / 2f) / w
+                                btnCy = ((r.top + r.bottom) / 2f) / h
+                            }
+                        }
                         .graphicsLayer {
                             scaleX = btnScale.value
                             scaleY = btnScale.value
@@ -340,7 +424,7 @@ private fun StartupPage(onNext: () -> Unit) {
                             val now = System.currentTimeMillis()
                             if (kotlin.math.abs(now - lastClick) < 2000) return@clickable
                             lastClick = now
-                            onNext()
+                            onNext(btnCx, btnCy)
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -593,15 +677,15 @@ private fun CongratulationPage(onFinish: () -> Unit) {
                     )
                     Spacer(Modifier.height(20.dp))   // 原版 marginTop 20dp
                     // 字标 320dp × 45.28dp
+                    // ★ 完成页是浅色底，原版用 `provision_text_logo_image_lite`
+                    //   （@color/miuix_appcompat_black 实色）；之前用蓝紫 linearGradient 不对。
                     Text(
                         text = "MangaHost",
                         style = TextStyle(
                             fontSize = 40.sp,
                             fontWeight = FontWeight.Bold,
-                            brush = Brush.linearGradient(
-                                colors = listOf(Color(0xFF5B6CF0), Color(0xFFB59CF3)),
-                            ),
                         ),
+                        color = androidx.compose.ui.graphics.Color(0xDE000000),
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .widthIn(max = 320.dp)

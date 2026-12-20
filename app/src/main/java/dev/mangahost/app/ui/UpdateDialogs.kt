@@ -69,6 +69,7 @@ import java.io.File
 @Composable
 fun UpdateDialog(
     release: UpdateCenter.ReleaseInfo,
+    show: Boolean = true,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -81,10 +82,14 @@ fun UpdateDialog(
     var installLaunched by remember { mutableStateOf(false) }
     var downloadVersion by remember { mutableIntStateOf(0) }
 
+    // ★ 2026-12-20：`show` 必须由调用方传真实状态 —— 若恒为 true 而靠 `if (x) Dialog()`
+    //   卸载 componet，miuix 的关闭动画（DialogContentLayout 的 260ms hide）根本跑不起来
+    //   → 用户「弹窗关闭没有动画，只有展开有」。现在 show=false 时它内部会播完 hide。
     WindowDialog(
-        show = true,
+        show = show,
         title = "发现新版本 ${release.tagName}",
         onDismissRequest = { if (phase != 1) onDismiss() },
+        onDismissFinished = { onDismiss() },
         content = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // ── 更新内容（可滚动）─────────────────────────────
@@ -276,13 +281,15 @@ fun UpdateDialog(
 @Composable
 fun AnnouncementDialog(
     announcement: UpdateCenter.Announcement,
+    show: Boolean = true,
     onDismiss: () -> Unit,
     onSilence: () -> Unit,
 ) {
     WindowDialog(
-        show = true,
+        show = show,
         title = announcement.title.ifBlank { "公告" },
         onDismissRequest = { /* 必须点按钮 */ },
+        onDismissFinished = { onDismiss() },
         content = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(

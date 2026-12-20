@@ -90,7 +90,13 @@ fun MainScreen(modifier: Modifier = Modifier) {
     }
 
     // ---- 关于 / 更新 / 公告 ----
-    var showAbout by remember { mutableStateOf(false) }
+    // ★ 2026-12-20 弹窗关闭动画：旧写法 `if (showAbout) AboutDialog(...)` 直接卸载
+    //   Composable，miuix WindowDialog 的 hide 动画没机会播 →「只有展开有动画」。
+    //   现在拆成「数据 + show 布尔」两层：关闭时先 show=false（播 hide），
+    //   等 onDismissFinished 回调后才清数据 / 卸载。
+    var aboutVisible by remember { mutableStateOf(false) }
+    var updateVisible by remember { mutableStateOf(false) }
+    var announcementVisible by remember { mutableStateOf(false) }
     var updateRelease by remember { mutableStateOf<UpdateCenter.ReleaseInfo?>(null) }
     var announcement by remember { mutableStateOf<UpdateCenter.Announcement?>(null) }
 
@@ -103,10 +109,12 @@ fun MainScreen(modifier: Modifier = Modifier) {
             is UpdateCenter.Result.Available -> {
                 if (result.updateAvailable && result.release != null) {
                     updateRelease = result.release
+                    updateVisible = true
                 }
                 val a = result.announcement
                 if (a != null && UpdateCenter.shouldShowAnnouncement(a)) {
                     announcement = a
+                    announcementVisible = true
                 }
             }
             is UpdateCenter.Result.Failed -> AppLog.w("UI", "更新检查失败：${result.message}")
@@ -139,7 +147,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .size(24.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable { showAbout = true },
+                    .clickable { aboutVisible = true },
             )
         }
 
@@ -376,28 +384,40 @@ fun MainScreen(modifier: Modifier = Modifier) {
         LogPane(modifier = Modifier.fillMaxWidth().weight(1f))
     }
 
-    // ---- 弹窗：关于 / 更新 / 公告（Material3 风格） ----
-    if (showAbout) {
-        AboutDialog(
-            versionName = dev.mangahost.app.BuildConfig.VERSION_NAME,
-            onDismiss = { showAbout = false },
+    // ---- 弹窗：关于 / 更新 / 公告（miuix WindowDialog）----
+    // 关闭时先 show=false 让 miuix 把 hide 动画播完，onDismissFinished 才真正收尾。
+    AboutDialog(
+        versionName = dev.mangahost.app.BuildConfig.VERSION_NAME,
+        show = aboutVisible,
+        onDismiss = { aboutVisible = false },
+    )
+    updateRelease?.let { rel ->
+        UpdateDialog(
+            release = rel,
+            show = updateVisible,
+            onDismiss = {
+                if (updateVisible) updateVisible = false
+                else updateRelease = null
+            },
         )
     }
-    updateRelease?.let { rel ->
-        UpdateDialog(release = rel, onDismiss = { updateRelease = null })
-    }
-    // ★ 2026-12-20：更新弹窗优先；它开着时不同时弹出公告（两个 Material3 Dialog
-    //   会互相覆盖）。更新关掉后 announcement 仍为真，自然会弹出来。
-    if (updateRelease == null) announcement?.let { a ->
+    // ★ 更新弹窗优先；它开着时不同时弹出公告。更新关掉后公告会自动弹。
+    if (updateRelease == null || !updateVisible) announcement?.let { a ->
         AnnouncementDialog(
             announcement = a,
+            show = announcementVisible,
             onDismiss = {
-                UpdateCenter.acknowledgeAnnouncement(a)
-                announcement = null
+                if (announcementVisible) {
+                    announcementVisible = false
+                } else {
+                    UpdateCenter.acknowledgeAnnouncement(a)
+                    announcement = null
+                }
             },
             onSilence = {
                 UpdateCenter.silenceAnnouncement(a)
                 announcement = null
+                announcementVisible = false
             },
         )
     }
