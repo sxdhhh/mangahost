@@ -92,6 +92,16 @@ fun UpdateDialog(
         onDismissFinished = { onDismiss() },
         content = {
             Column(modifier = Modifier.fillMaxWidth()) {
+                // ★ 预发布提示（用户 2026-12-20 要求）：预发布可能有很多 bug、不稳定
+                if (release.isPrerelease) {
+                    Text(
+                        text = "⚠️ 预发布版本：可能含有很多 bug，并不稳定，仅供测试。",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
                 // ── 更新内容（可滚动）─────────────────────────────
                 Text(
                     text = release.body.ifBlank { "（该版本未填写更新说明）" },

@@ -81,6 +81,8 @@ dependencies {
     implementation(libs.miuix.blur)
     implementation(libs.miuix.shader)
     implementation(libs.miuix.nav)
+    // HyperCeiler provision 引导（1:1 搬运）：Startup → Permission → Terms → Basic → Congratulation
+    implementation(project(":provision"))
 
     implementation(libs.materialkolor)
 }

@@ -18,6 +18,8 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // fan.miuix:*:1.0.13.0 本地仓库（HyperCeiler 2.x 依赖），必须在最前
+        maven { setUrl(File(rootDir, "third_party/maven")) }
         maven("https://maven.aliyun.com/repository/google")
         maven("https://maven.aliyun.com/repository/public")
         google()
@@ -27,3 +29,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "mangahost"
 include(":app")
+include(":provision")
+include(":core:hyperceiler-common")

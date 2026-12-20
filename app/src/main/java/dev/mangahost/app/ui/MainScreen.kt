@@ -80,6 +80,24 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  */
 @Composable
 fun MainScreen(modifier: Modifier = Modifier) {
+    // ★ 2026-12-20：关于页改成 KernelSU-Style-UI-Kit 的 AboutMiuix 全屏页面（用户要求）。
+    //   原来右上角 Info 点开是 AboutDialog 弹窗；现在点开是整页 AboutPage（带流动渐变背景、
+    //   渐变 logo、版本、links 卡片）。
+    var showAbout by remember { mutableStateOf(false) }
+    if (showAbout) {
+        androidx.compose.material3.Surface(
+            modifier = modifier.fillMaxSize(),
+            color = MiuixTheme.colorScheme.surface,
+        ) {
+            AboutPage(onBack = { showAbout = false })
+        }
+        return
+    }
+    MainScreenContent(modifier = modifier, onShowAbout = { showAbout = true })
+}
+
+@Composable
+private fun MainScreenContent(modifier: Modifier = Modifier, onShowAbout: () -> Unit) {
     val context = LocalContext.current
 
     var selectedRepo by remember { mutableStateOf(Repositories.DEFAULT.id) }
@@ -94,7 +112,6 @@ fun MainScreen(modifier: Modifier = Modifier) {
     //   Composable，miuix WindowDialog 的 hide 动画没机会播 →「只有展开有动画」。
     //   现在拆成「数据 + show 布尔」两层：关闭时先 show=false（播 hide），
     //   等 onDismissFinished 回调后才清数据 / 卸载。
-    var aboutVisible by remember { mutableStateOf(false) }
     var updateVisible by remember { mutableStateOf(false) }
     var announcementVisible by remember { mutableStateOf(false) }
     var updateRelease by remember { mutableStateOf<UpdateCenter.ReleaseInfo?>(null) }
@@ -147,7 +164,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .size(24.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable { aboutVisible = true },
+                    .clickable { onShowAbout() },
             )
         }
 
@@ -384,13 +401,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
         LogPane(modifier = Modifier.fillMaxWidth().weight(1f))
     }
 
-    // ---- 弹窗：关于 / 更新 / 公告（miuix WindowDialog）----
-    // 关闭时先 show=false 让 miuix 把 hide 动画播完，onDismissFinished 才真正收尾。
-    AboutDialog(
-        versionName = dev.mangahost.app.BuildConfig.VERSION_NAME,
-        show = aboutVisible,
-        onDismiss = { aboutVisible = false },
-    )
+    // ---- 弹窗：更新 / 公告（miuix WindowDialog）----
     updateRelease?.let { rel ->
         UpdateDialog(
             release = rel,

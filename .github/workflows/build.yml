@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: '发布预发布 Release（默认只上传 artifact）'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -75,23 +80,26 @@ jobs:
           name: mangahost-release
           path: app/build/outputs/apk/release/*.apk
 
-      - name: Create Release
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+      # 预发布：默认只上传 artifact、不发 Release。
+      # 需要发 Release 时在 Actions 页手动 workflow_dispatch 勾选 publish_release。
+      - name: Create Release (prerelease)
+        if: >-
+          github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
+          inputs.publish_release == true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
           name: MangaHost v${{ github.run_number }}
           files: app/build/outputs/apk/release/*.apk
           generate_release_notes: true
+          prerelease: true
           body: |
             MangaHost v${{ github.run_number }}（自动构建于 ${{ github.sha }}）
-
+            > **⚠️ 预发布版本**：此版本可能含有很多 bug 并不稳定，仅供测试，不建议日常使用。
             ## 更新内容
             ${{ github.event.head_commit.message }}
-
             ## 本次产物
             - `app-release.apk`（R8 优化 + 内置 Node / Python 运行时）
-            - 安装后首次启动会进入协议确认引导；每次启动自动检查本页更新。
-
+            - 安装后首次启动会进入协议确认引导；每次启动自动检查本页更新（含预发布）。
             ## 交流群
             QQ 977837130

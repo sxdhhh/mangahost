@@ -67,6 +67,8 @@ object UpdateCenter {
         val apkUrl: String?,
         val apkSize: Long,
         val versionCode: Int,
+        /** GitHub release 的 prerelease 标志（预发布可能有 bug、不稳定）。 */
+        val isPrerelease: Boolean = false,
     )
 
     /** 本应用当前版本（由调用方从 BuildConfig 传入，避免 core 依赖 BuildConfig）。 */
@@ -209,6 +211,7 @@ object UpdateCenter {
                 apkUrl = apkUrl,
                 apkSize = apkSize,
                 versionCode = parseVersionCode(tag),
+                isPrerelease = o.optBoolean("prerelease", false),
             )
         }.getOrNull()
     }
