@@ -506,7 +506,7 @@ fun <T> FloatingBottomBar(
                         },
                     )
                     .then(dampedDragAnimation.modifier)
-                    .height(64.dp)
+                    .height(56.dp)
                     .padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 content = tabsContent,
@@ -541,7 +541,7 @@ fun <T> FloatingBottomBar(
                             onDrawSurface = { drawRect(containerColor) },
                         )
                         .then(interactiveHighlight?.modifier ?: Modifier)
-                        .height(56.dp)
+                        .height(48.dp)
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -608,7 +608,7 @@ fun <T> FloatingBottomBar(
                                 alpha = dampedDragAnimation.pressProgress,
                             )
                         }
-                        .height(56.dp)
+                        .height(48.dp)
                         .width(tabWidthDp),
                 )
             } else {
@@ -626,7 +626,7 @@ fun <T> FloatingBottomBar(
                         }
                         .clip(pillShape)
                         .background(colors.indicatorColor.copy(alpha = 0.15f), pillShape)
-                        .height(56.dp)
+                        .height(48.dp)
                         .width(tabWidthDp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -640,7 +640,7 @@ fun <T> FloatingBottomBar(
                                 .requiredWidth(
                                     with(density) { (totalWidthPx - 8.dp.toPx()).toDp() },
                                 )
-                                .height(56.dp)
+                                .height(48.dp)
                                 .graphicsLayer {
                                     val progressOffset = dampedDragAnimation.value * tabWidthPx
                                     translationX = if (isLtr) -progressOffset else progressOffset

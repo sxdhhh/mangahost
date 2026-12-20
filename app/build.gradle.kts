@@ -89,6 +89,8 @@ dependencies {
     // Kyant backdrop：液态玻璃开关（LiquidToggle，Praxis 同款）+ 形状
     implementation(libs.kyant.backdrop)
     implementation(libs.kyant.shapes)
+    // 小米穿戴 SDK（xms-wearable 1.4）：手机经「小米运动健康」与手表 @system.interconnect 通信
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
 }
 
 kotlin {
