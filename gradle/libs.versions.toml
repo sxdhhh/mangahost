@@ -41,6 +41,7 @@ miuix-shader = { module = "top.yukonga.miuix.kmp:miuix-shader-android", version.
 miuix-nav = { module = "top.yukonga.miuix.kmp:miuix-nav-android", version.ref = "miuix" }
 miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui-android", version.ref = "miuix" }
 miuix-icons = { module = "top.yukonga.miuix.kmp:miuix-icons-android", version.ref = "miuix" }
+miuix-preference = { module = "top.yukonga.miuix.kmp:miuix-preference-android", version.ref = "miuix" }
 # --- kyant backdrop（液态玻璃控件；效果基于 RenderEffect → 需 Android 12+） ---
 # 效果顺序固定：colorFilter ⇒ blur ⇒ lens（官方文档）
 kyant-backdrop = { module = "io.github.kyant0:backdrop", version.ref = "kyant-backdrop" }
