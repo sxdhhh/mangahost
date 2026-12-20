@@ -156,7 +156,7 @@ object RepoFetcher {
                 val url = "$base/$ORG/$repoId/commits/$b"
                 val sha = runCatching {
                     val text = String(download(url, 20_000))
-                    Regex("\"sha\"\s*:\s*\"([0-9a-f]{40})\"").find(text)?.groupValues?.getOrNull(1)
+                    Regex("[0-9a-f]{40}").find(text)?.value
                 }.onFailure {
                     AppLog.w(TAG, "查上游 sha 失败（$url）：${it.message}")
                 }.getOrNull()

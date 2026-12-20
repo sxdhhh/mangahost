@@ -86,4 +86,7 @@ dependencies {
     implementation(project(":provision"))
 
     implementation(libs.materialkolor)
+    // Kyant backdrop：液态玻璃开关（LiquidToggle，Praxis 同款）+ 形状
+    implementation(libs.kyant.backdrop)
+    implementation(libs.kyant.shapes)
 }

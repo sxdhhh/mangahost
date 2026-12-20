@@ -18,7 +18,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
@@ -93,11 +92,11 @@ fun SettingsScreen(
                         modes.getOrNull(index)?.let { AppSettings.setThemeMode(it) }
                     },
                 )
-                SwitchPreference(
-                    checked = AppSettings.monetEnabled,
-                    onCheckedChange = { AppSettings.setMonet(it) },
+                LiquidSwitchRow(
                     title = "跟随壁纸取色（莫奈）",
                     summary = "关闭后使用默认品牌色",
+                    checked = AppSettings.monetEnabled,
+                    onCheckedChange = { AppSettings.setMonet(it) },
                 )
                 val palettes = ThemePaletteStyle.entries
                 OverlayDropdownPreference(
