@@ -69,6 +69,11 @@ object UpdateCenter {
         val versionCode: Int,
         /** GitHub release 的 prerelease 标志（预发布可能有 bug、不稳定）。 */
         val isPrerelease: Boolean = false,
+        /** 手表快应用的自签 RPK 资产（CI 构建并上传到 release）。 */
+        val rpkUrl: String? = null,
+        val rpkSize: Long = 0,
+        /** release asset 的 `digest` 去掉 `sha256:` 前缀；旧 release 可能没有。 */
+        val rpkSha256: String? = null,
     )
 
     /** 本应用当前版本（由调用方从 BuildConfig 传入，避免 core 依赖 BuildConfig）。 */
@@ -192,6 +197,9 @@ object UpdateCenter {
             val assets = o.optJSONArray("assets")
             var apkUrl: String? = null
             var apkSize = 0L
+            var rpkUrl: String? = null
+            var rpkSize = 0L
+            var rpkSha256: String? = null
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val a = assets.getJSONObject(i)
@@ -199,6 +207,17 @@ object UpdateCenter {
                     if (nm.endsWith(".apk")) {
                         apkUrl = a.optString("browser_download_url", null)
                         apkSize = a.optLong("size", 0)
+                        break
+                    }
+                }
+                for (i in 0 until assets.length()) {
+                    val a = assets.getJSONObject(i)
+                    val nm = a.optString("name", "")
+                    if (nm.endsWith(".rpk")) {
+                        rpkUrl = a.optString("browser_download_url", null)
+                        rpkSize = a.optLong("size", 0)
+                        // GitHub release asset 的 digest 形如 `sha256:<hex>`；旧资产可能没有（null）。
+                        rpkSha256 = a.optString("digest", "").removePrefix("sha256:").ifEmpty { null }
                         break
                     }
                 }
@@ -212,6 +231,9 @@ object UpdateCenter {
                 apkSize = apkSize,
                 versionCode = parseVersionCode(tag),
                 isPrerelease = o.optBoolean("prerelease", false),
+                rpkUrl = rpkUrl,
+                rpkSize = rpkSize,
+                rpkSha256 = rpkSha256,
             )
         }.getOrNull()
     }
@@ -322,5 +344,90 @@ object UpdateCenter {
             }
         }
         return null
+    }
+
+    /**
+     * 下载 release 里 CI 构建的手表自签 RPK 到 `ctx.cacheDir/moe.yzf.comic.release.rpk`。
+     *
+     * 与 [downloadApk] 同样的镜像优先策略；下载完按 release asset 的 `digest`
+     * （[ReleaseInfo.rpkSha256]）校验，校验失败换下一个源重试。
+     *
+     * @param onProgress (已下载字节, 总字节)
+     * @return 下载并校验通过的文件；失败 null
+     */
+    suspend fun downloadRpk(
+        ctx: Context,
+        release: ReleaseInfo,
+        mirror: Boolean = true,
+        onProgress: suspend (Long, Long) -> Unit = { _, _ -> },
+    ): java.io.File? {
+        val official = release.rpkUrl ?: return null
+        val candidates = if (mirror) {
+            MIRRORS.map { it + official } + official
+        } else {
+            listOf(official) + MIRRORS.map { it + official }
+        }
+        val out = java.io.File(ctx.cacheDir, "moe.yzf.comic.release.rpk")
+        for (u in candidates) {
+            var ok = false
+            try {
+                val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10_000
+                    readTimeout = 30_000
+                    setRequestProperty("User-Agent", "mangahost/$currentVersionName")
+                }
+                try {
+                    if (conn.responseCode == 200) {
+                        val total = conn.contentLengthLong
+                        conn.inputStream.use { input ->
+                            out.outputStream().use { o ->
+                                val buf = ByteArray(32 * 1024)
+                                var done = 0L
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    o.write(buf, 0, n)
+                                    done += n
+                                    onProgress(done, total)
+                                }
+                            }
+                        }
+                        ok = true
+                    }
+                } finally {
+                    runCatching { conn.disconnect() }
+                }
+            } catch (t: Throwable) {
+                AppLog.w(TAG, "RPK 下载失败（$u）：${t.message}")
+            }
+            if (ok && out.length() > 0) {
+                val sha = release.rpkSha256
+                if (sha != null) {
+                    val got = sha256HexOfFile(out)
+                    if (!got.equals(sha, ignoreCase = true)) {
+                        AppLog.w(TAG, "RPK 校验失败（$u）：期望 $sha，实际 $got")
+                        out.delete()
+                        continue
+                    }
+                }
+                AppLog.i(TAG, "RPK 下载完成：$u → ${out.absolutePath}（${out.length()}）")
+                return out
+            }
+        }
+        return null
+    }
+
+    /** 计算文件 SHA-256（十六进制小写）。 */
+    private fun sha256HexOfFile(file: java.io.File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { ins ->
+            val buf = ByteArray(32 * 1024)
+            while (true) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 }

@@ -14,8 +14,67 @@ permissions:
   contents: write
 
 jobs:
+  # 手表快应用「腕上漫画」自签 RPK：从上游 bandcomic 源码构建，用 mangahost
+  # 仓库里的同一套自签证书（keystore/mangahost.jks）签名 → 与手机 APK 同证书，
+  # 满足 xms-wearable 的「同包名 + 同签名」约束。产物作为 release asset 发布，
+  # App 内「设置 → 连接 AstroBox → 从 Release 拉取最新 RPK」再下载安装。
+  rpk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout mangahost（取签名 keystore）
+        uses: actions/checkout@v4
+        with:
+          path: mangahost
+      - name: Checkout bandcomic（RPK 源码）
+        uses: actions/checkout@v4
+        with:
+          repository: sf-yuzifu/bandcomic
+          ref: v2.4
+          fetch-depth: 0
+          path: bandcomic
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Setup signing certificates（从 keystore 导出，与 APK 同一密钥）
+        run: |
+          mkdir -p bandcomic/sign/release
+          keytool -importkeystore \
+            -srckeystore mangahost/keystore/mangahost.jks -srcstorepass mangahost \
+            -srcalias mangahost -srckeypass mangahost \
+            -destkeystore /tmp/mangahost.p12 -deststoretype PKCS12 \
+            -deststorepass mangahost -destkeypass mangahost -noprompt
+          openssl pkcs12 -in /tmp/mangahost.p12 -nocerts -nodes -passin pass:mangahost \
+            -out bandcomic/sign/release/private.pem
+          openssl pkcs12 -in /tmp/mangahost.p12 -clcerts -nokeys -passin pass:mangahost \
+            -out bandcomic/sign/release/certificate.pem
+          chmod 600 bandcomic/sign/release/private.pem
+          openssl x509 -in bandcomic/sign/release/certificate.pem -noout -fingerprint -sha1
+      - name: Install dependencies
+        working-directory: bandcomic
+        run: |
+          npm i -g yarn@1.22.22
+          yarn install --frozen-lockfile
+      - name: Build RPK (release)
+        working-directory: bandcomic
+        run: yarn run release
+      - name: Stage RPK artifact
+        run: |
+          ls -la bandcomic/dist
+          mkdir -p rpk
+          src=$(ls bandcomic/dist/*.rpk | head -1)
+          cp "$src" rpk/moe.yzf.comic.rpk
+          (cd rpk && sha256sum moe.yzf.comic.rpk > moe.yzf.comic.rpk.sha256)
+          ls -la rpk
+      - name: Upload RPK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mangahost-rpk
+          path: rpk/moe.yzf.comic.rpk*
+
   build:
     runs-on: ubuntu-latest
+    needs: rpk
     steps:
       - uses: actions/checkout@v4
 
@@ -79,6 +138,11 @@ jobs:
         with:
           name: mangahost-release
           path: app/build/outputs/apk/release/*.apk
+      - name: Download RPK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: mangahost-rpk
+          path: rpk
 
       # 预发布：默认只上传 artifact、不发 Release。
       # 需要发 Release 时在 Actions 页手动 workflow_dispatch 勾选 publish_release。
@@ -90,7 +154,10 @@ jobs:
         with:
           tag_name: v${{ github.run_number }}
           name: MangaHost v${{ github.run_number }}
-          files: app/build/outputs/apk/release/*.apk
+          files: |
+            app/build/outputs/apk/release/*.apk
+            rpk/moe.yzf.comic.rpk
+            rpk/moe.yzf.comic.rpk.sha256
           generate_release_notes: true
           prerelease: true
           body: |
@@ -100,6 +167,7 @@ jobs:
             ${{ github.event.head_commit.message }}
             ## 本次产物
             - `app-release.apk`（R8 优化 + 内置 Node / Python 运行时）
+            - `moe.yzf.comic.rpk`（手表快应用自签包，与 APK 同证书）+ `.sha256`
             - 安装后首次启动会进入协议确认引导；每次启动自动检查本页更新（含预发布）。
             ## 交流群
             QQ 977837130

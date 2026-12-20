@@ -15,9 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,11 +27,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mangahost.app.core.AstroBoxApi
+import dev.mangahost.app.core.UpdateCenter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -58,6 +60,11 @@ fun AstroBoxPage(onBack: () -> Unit) {
     val queueMsg = AstroBoxApi.queueMessage
     val queueProgress = AstroBoxApi.queueProgress
     val queueRunning = AstroBoxApi.queueRunning
+
+    // 从 GitHub release 拉取自签 RPK（CI 构建的产物）
+    var rpkDownloading by remember { mutableStateOf(false) }
+    var rpkProgress by remember { mutableStateOf(0f) }
+    var rpkStatus by remember { mutableStateOf("") }
 
     // 选 RPK 文件 → 复制到 App 私有 cache（需要真实路径才能 multipart 上传）
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -163,6 +170,66 @@ fun AstroBoxPage(onBack: () -> Unit) {
                                 fontSize = 12.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
+                            // 从 GitHub release 拉取 CI 构建的自签 RPK（镜像优先、SHA-256 校验）
+                            Button(
+                                onClick = {
+                                    if (rpkDownloading) return@Button
+                                    rpkDownloading = true
+                                    rpkProgress = 0f
+                                    rpkStatus = "检查最新 Release…"
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) { UpdateCenter.check() }
+                                        val release = (result as? UpdateCenter.Result.Available)?.release
+                                        if (release?.rpkUrl == null) {
+                                            rpkDownloading = false
+                                            rpkStatus = "没找到 RPK 资产（最新 Release 还没包含，或网络失败）"
+                                            return@launch
+                                        }
+                                        rpkStatus = "下载中：${release.tagName} · ${release.rpkSize} B"
+                                        val file = withContext(Dispatchers.IO) {
+                                            UpdateCenter.downloadRpk(
+                                                ctx = context,
+                                                release = release,
+                                                mirror = true,
+                                                onProgress = { done, total ->
+                                                    val denom = if (total > 0) total else release.rpkSize
+                                                    if (denom > 0) {
+                                                        withContext(Dispatchers.Main.immediate) {
+                                                            rpkProgress = (done.toFloat() / denom.toFloat()).coerceIn(0f, 1f)
+                                                        }
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        rpkDownloading = false
+                                        if (file != null) {
+                                            rpkProgress = 1f
+                                            pickedFile = file
+                                            rpkStatus = "已下载并校验：${file.name}（${file.length()} B）"
+                                        } else {
+                                            rpkStatus = "下载失败"
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !rpkDownloading,
+                            ) { MiuixText(if (rpkDownloading) "正在拉取 RPK…" else "从 Release 拉取最新 RPK", fontSize = 14.sp) }
+                            if (rpkDownloading) {
+                                LinearProgressIndicator(
+                                    progress = rpkProgress,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (rpkStatus.isNotEmpty()) {
+                                MiuixText(
+                                    rpkStatus,
+                                    fontSize = 12.sp,
+                                    color = if (rpkStatus.startsWith("下载失败") || rpkStatus.startsWith("没找到"))
+                                        MiuixTheme.colorScheme.error
+                                    else
+                                        MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
                             Button(
                                 onClick = { picker.launch("*/*") },
                                 modifier = Modifier.fillMaxWidth(),
@@ -183,7 +250,7 @@ fun AstroBoxPage(onBack: () -> Unit) {
                             }
                             if (queueRunning) {
                                 LinearProgressIndicator(
-                                    progress = { queueProgress },
+                                    progress = queueProgress,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
