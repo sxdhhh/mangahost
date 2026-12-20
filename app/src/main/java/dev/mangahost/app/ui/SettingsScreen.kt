@@ -32,6 +32,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit = {},
     onOpenAppearance: () -> Unit = {},
     onOpenAstroBox: () -> Unit = {},
+    onOpenLog: () -> Unit = {},
 ) {
     val topInset = LocalTopBarInset.current
     val bottomLimit = LocalScrollBottomLimit.current
@@ -66,6 +67,17 @@ fun SettingsScreen(
                     title = "连接 AstroBox",
                     summary = "本地 API 配对、设备查看与安装自签 RPK",
                     onClick = onOpenAstroBox,
+                )
+            }
+        }
+        // ── 日志 ──────────────────────────────────────────────
+        item { SmallTitle("日志") }
+        item {
+            Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                ArrowPreference(
+                    title = "日志",
+                    summary = "运行日志与诊断（server / 同步 / astrabox / appcall）",
+                    onClick = onOpenLog,
                 )
             }
         }
