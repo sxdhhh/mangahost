@@ -67,12 +67,12 @@ fun MangaHostTheme(
     // 切主题（settings 变化 → 新 controller）不能销毁子树状态（滚动位置/焦点/动画）：
     // 用 `movableContentOf` 包成可搬移的组合单元（Praxis `PraxisTheme` 同款）。
     val preservedContent = remember {
-        androidx.compose.runtime.movableContentOf<@Composable () -> Unit> { content() }
+        androidx.compose.runtime.movableContentOf<@Composable () -> Unit> { targetContent -> targetContent() }
     }
     // ★ MiuixTheme 在外，MaterialTheme 在内：M3 才读得到 miuix 的色
     MiuixTheme(controller = controller) {
         MaterialTheme(colorScheme = rememberM3FromMiuix(dark)) {
-            preservedContent()
+            preservedContent(content)
         }
     }
 }
