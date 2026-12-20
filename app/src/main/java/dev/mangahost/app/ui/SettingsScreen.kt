@@ -61,7 +61,7 @@ fun SettingsScreen(
                     title = "上游仓库",
                     summary = "选哪个仓库就启哪个服务",
                     onSelectedIndexChange = { index ->
-                        Repositories.ALL.getOrNull(index)?.let { AppSettings.setSelectedRepo(it.id) }
+                        Repositories.ALL.getOrNull(index)?.let { AppSettings.selectedRepoId = it.id }
                     },
                 )
                 OverlayDropdownPreference(
@@ -71,8 +71,7 @@ fun SettingsScreen(
                     title = "源",
                     summary = "上游仓库从官方源或镜像源拉取",
                     onSelectedIndexChange = { index ->
-                        HostOrchestrator.SourceMode.entries.getOrNull(index)
-                            ?.let { AppSettings.setSourceMode(it) }
+                        HostOrchestrator.SourceMode.entries.getOrNull(index)?.let { AppSettings.sourceMode = it }
                     },
                 )
             }
@@ -89,14 +88,14 @@ fun SettingsScreen(
                     title = "主题模式",
                     summary = "跟随系统 / 浅色 / 深色",
                     onSelectedIndexChange = { index ->
-                        modes.getOrNull(index)?.let { AppSettings.setThemeMode(it) }
+                        modes.getOrNull(index)?.let { AppSettings.themeMode = it }
                     },
                 )
                 LiquidSwitchRow(
                     title = "跟随壁纸取色（莫奈）",
                     summary = "关闭后使用默认品牌色",
                     checked = AppSettings.monetEnabled,
-                    onCheckedChange = { AppSettings.setMonet(it) },
+                    onCheckedChange = { AppSettings.monetEnabled = it },
                 )
                 val palettes = ThemePaletteStyle.entries
                 OverlayDropdownPreference(
@@ -105,7 +104,7 @@ fun SettingsScreen(
                     title = "调色板",
                     summary = "莫奈取色的配色风格",
                     onSelectedIndexChange = { index ->
-                        palettes.getOrNull(index)?.let { AppSettings.setPalette(it) }
+                        palettes.getOrNull(index)?.let { AppSettings.paletteStyle = it }
                     },
                 )
                 val specs = ThemeColorSpec.entries
@@ -115,7 +114,7 @@ fun SettingsScreen(
                     title = "颜色规范",
                     summary = "Material 色彩规范版本",
                     onSelectedIndexChange = { index ->
-                        specs.getOrNull(index)?.let { AppSettings.setColorSpec(it) }
+                        specs.getOrNull(index)?.let { AppSettings.colorSpec = it }
                     },
                 )
             }

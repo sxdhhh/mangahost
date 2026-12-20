@@ -1,19 +1,24 @@
 package dev.mangahost.app.core
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.ThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
-import dev.mangahost.app.core.HostOrchestrator.SourceMode
 
 /**
- * 应用设置（外观）：主题模式 / 取色来源 / 调色板 / 颜色规范。
+ * 应用设置（外观 / 启动选项）：主题模式、莫奈取色、调色板、颜色规范、
+ * 选中的上游仓库与源模式。
  *
- * 全部用 Compose `mutableStateOf` 暴露，读取处自动重组；
- * 写入时同步落盘到 SharedPreferences（重启保留）。
+ * 采用「backing Compose state + 自定义 setter」：外部直接赋值属性
+ * （`AppSettings.themeMode = ...`）就完成「改状态 + 落盘」；
+ * getter 读的是 `mutableStateOf`，所以读取处自动重组。
+ *
+ * （不要额外手写 `setXxx` 函数：会与 Kotlin 属性的 JVM setter 同名冲突
+ *   `Platform declaration clash`。）
  */
 object AppSettings {
     private const val PREFS = "mangahost_settings"
@@ -31,53 +36,76 @@ object AppSettings {
         DARK("深色"),
     }
 
-    var themeMode by mutableStateOf(ThemeMode.SYSTEM)
-    /** true = 莫奈取色（跟随系统壁纸）；false = 用默认品牌色。 */
-    var monetEnabled by mutableStateOf(true)
-    var paletteStyle by mutableStateOf(ThemePaletteStyle.TonalSpot)
-    var colorSpec by mutableStateOf(ThemeColorSpec.Spec2025)
-    /** 选中的上游仓库（bandcomic 下 8 个）。 */
-    var selectedRepoId by mutableStateOf(Repositories.DEFAULT.id)
-    /** 源模式：官方源 / 镜像源。 */
-    var sourceMode by mutableStateOf(SourceMode.OFFICIAL)
+    private var prefs: SharedPreferences? = null
+    private var themeModeState by mutableStateOf(ThemeMode.SYSTEM)
+    private var monetState by mutableStateOf(true)
+    private var paletteState by mutableStateOf(ThemePaletteStyle.TonalSpot)
+    private var specState by mutableStateOf(ThemeColorSpec.Spec2025)
+    private var repoState by mutableStateOf(Repositories.DEFAULT.id)
+    private var sourceState by mutableStateOf(HostOrchestrator.SourceMode.OFFICIAL)
 
-    private var prefs: android.content.SharedPreferences? = null
+    /** 主题模式（跟随系统 / 浅色 / 深色）。 */
+    var themeMode: ThemeMode
+        get() = themeModeState
+        set(value) {
+            themeModeState = value
+            prefs?.edit()?.putString(KEY_THEME_MODE, value.name)?.apply()
+        }
+
+    /** true = 莫奈取色（跟随系统壁纸）；false = 用默认品牌色。 */
+    var monetEnabled: Boolean
+        get() = monetState
+        set(value) {
+            monetState = value
+            prefs?.edit()?.putBoolean(KEY_MONET, value)?.apply()
+        }
+
+    var paletteStyle: ThemePaletteStyle
+        get() = paletteState
+        set(value) {
+            paletteState = value
+            prefs?.edit()?.putString(KEY_PALETTE, value.name)?.apply()
+        }
+
+    var colorSpec: ThemeColorSpec
+        get() = specState
+        set(value) {
+            specState = value
+            prefs?.edit()?.putString(KEY_SPEC, value.name)?.apply()
+        }
+
+    /** 选中的上游仓库（bandcomic 下 8 个）。 */
+    var selectedRepoId: String
+        get() = repoState
+        set(value) {
+            repoState = value
+            prefs?.edit()?.putString(KEY_REPO, value)?.apply()
+        }
+
+    /** 源模式：官方源 / 镜像源。 */
+    var sourceMode: HostOrchestrator.SourceMode
+        get() = sourceState
+        set(value) {
+            sourceState = value
+            prefs?.edit()?.putString(KEY_SOURCE, value.name)?.apply()
+        }
 
     fun init(ctx: Context) {
         if (prefs != null) return
         val sp = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = sp
-        themeMode = runCatching { ThemeMode.valueOf(sp.getString(KEY_THEME_MODE, null) ?: "") }
+        themeModeState = runCatching { ThemeMode.valueOf(sp.getString(KEY_THEME_MODE, null) ?: "") }
             .getOrDefault(ThemeMode.SYSTEM)
-        monetEnabled = sp.getBoolean(KEY_MONET, true)
-        paletteStyle = runCatching { ThemePaletteStyle.valueOf(sp.getString(KEY_PALETTE, null) ?: "") }
+        monetState = sp.getBoolean(KEY_MONET, true)
+        paletteState = runCatching { ThemePaletteStyle.valueOf(sp.getString(KEY_PALETTE, null) ?: "") }
             .getOrDefault(ThemePaletteStyle.TonalSpot)
-        colorSpec = runCatching { ThemeColorSpec.valueOf(sp.getString(KEY_SPEC, null) ?: "") }
+        specState = runCatching { ThemeColorSpec.valueOf(sp.getString(KEY_SPEC, null) ?: "") }
             .getOrDefault(ThemeColorSpec.Spec2025)
-        selectedRepoId = sp.getString(KEY_REPO, null)?.takeIf { id -> Repositories.ALL.any { it.id == id } }
+        repoState = sp.getString(KEY_REPO, null)
+            ?.takeIf { id -> Repositories.ALL.any { it.id == id } }
             ?: Repositories.DEFAULT.id
-        sourceMode = runCatching { SourceMode.valueOf(sp.getString(KEY_SOURCE, null) ?: "") }
-            .getOrDefault(SourceMode.OFFICIAL)
-    }
-
-    fun setThemeMode(mode: ThemeMode) {
-        themeMode = mode
-        prefs?.edit()?.putString(KEY_THEME_MODE, mode.name)?.apply()
-    }
-
-    fun setMonet(enabled: Boolean) {
-        monetEnabled = enabled
-        prefs?.edit()?.putBoolean(KEY_MONET, enabled)?.apply()
-    }
-
-    fun setPalette(style: ThemePaletteStyle) {
-        paletteStyle = style
-        prefs?.edit()?.putString(KEY_PALETTE, style.name)?.apply()
-    }
-
-    fun setColorSpec(spec: ThemeColorSpec) {
-        colorSpec = spec
-        prefs?.edit()?.putString(KEY_SPEC, spec.name)?.apply()
+        sourceState = runCatching { HostOrchestrator.SourceMode.valueOf(sp.getString(KEY_SOURCE, null) ?: "") }
+            .getOrDefault(HostOrchestrator.SourceMode.OFFICIAL)
     }
 
     /** 按设置换算成 miuix 的 ColorSchemeMode。 */
@@ -93,16 +121,6 @@ object AppSettings {
             ThemeMode.LIGHT -> ColorSchemeMode.Light
             ThemeMode.DARK -> ColorSchemeMode.Dark
         }
-    }
-
-    fun setSelectedRepo(repoId: String) {
-        selectedRepoId = repoId
-        prefs?.edit()?.putString(KEY_REPO, repoId)?.apply()
-    }
-
-    fun setSourceMode(mode: SourceMode) {
-        sourceMode = mode
-        prefs?.edit()?.putString(KEY_SOURCE, mode.name)?.apply()
     }
 
     /** 调色板中文名（设置页下拉用）。 */
