@@ -9,7 +9,7 @@ android {
     namespace = "com.sevtinge.hyperceiler.common"
     compileSdk = 37
     defaultConfig {
-        minSdk = 24
+        minSdk = 28
         buildConfigField("String", "APP_MODULE_ID", "\"com.sevtinge.hyperceiler\"")
     }
     buildFeatures {

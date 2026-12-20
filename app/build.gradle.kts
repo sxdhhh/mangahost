@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.mangahost.app"
-        minSdk = 24
+        minSdk = 28
         targetSdk = 37
         // ★ 2026-12-20：版本号必须随每次 CI 构建递增，否则 UpdateCenter 无法判断更新
         //   （此前恒为 1/"1.0.0" → 任何 release 的 vN 都 > 1 → 每次启动都弹更新）。

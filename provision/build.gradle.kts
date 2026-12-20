@@ -1,7 +1,7 @@
 // HyperCeiler library/provision 1:1 搬运（50 java / 73 res / 2 aidl / assets / 4 glsl）。
 //
 // 它与上游的差异只有两处，且都是 gradle 配置（源码不碰）：
-//  - minSdk 24（上游 35）
+//  - minSdk 28（上游 35 → 28，与 fan.miuix 1.0.13.0 全部 24 个 AAR 的 minSdk 一致）
 //  - 使用项目统一的 AGP / Java 21 工具链
 plugins {
     id("com.android.library")
@@ -11,7 +11,7 @@ android {
     namespace = "com.sevtinge.hyperceiler.provision"
     compileSdk = 37
     defaultConfig {
-        minSdk = 24
+        minSdk = 28
     }
     buildFeatures {
         aidl = true
