@@ -128,9 +128,16 @@ jobs:
       - name: Write local.properties
         run: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
 
+      - name: Read version.properties（N 代号体系）
+        id: ver
+        run: |
+          name=$(grep '^versionName=' version.properties | cut -d= -f2 | tr -d ' \r')
+          code=$(grep '^versionCode=' version.properties | cut -d= -f2 | tr -d ' \r')
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "发布版本：$name (versionCode $code)"
+
       - name: Build release APK (R8/minify)
-        env:
-          BUILD_NUMBER: ${{ github.run_number }}
         run: ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Upload APK artifact
@@ -152,8 +159,8 @@ jobs:
           inputs.publish_release == true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ github.run_number }}
-          name: MangaHost v${{ github.run_number }}
+          tag_name: ${{ steps.ver.outputs.name }}
+          name: MangaHost ${{ steps.ver.outputs.name }}
           files: |
             app/build/outputs/apk/release/*.apk
             rpk/moe.yzf.comic.rpk
@@ -161,7 +168,7 @@ jobs:
           generate_release_notes: true
           prerelease: true
           body: |
-            MangaHost v${{ github.run_number }}（自动构建于 ${{ github.sha }}）
+            MangaHost ${{ steps.ver.outputs.name }}（自动构建于 ${{ github.sha }}）
             > **⚠️ 预发布版本**：此版本可能含有很多 bug 并不稳定，仅供测试，不建议日常使用。
             ## 更新内容
             ${{ github.event.head_commit.message }}

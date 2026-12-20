@@ -149,8 +149,34 @@ object UpdateCenter {
     private fun buildResult(announceJson: String?, releaseJson: String?): Result {
         val announcement = parseAnnouncement(announceJson)
         val release = parseLatestRelease(releaseJson)
-        val updateAvailable = release != null && release.versionCode > currentVersionCode
+        val updateAvailable = release != null && isNewerRelease(release.tagName, currentVersionName)
         return Result.Available(announcement, release, updateAvailable)
+    }
+
+    /**
+     * 版本比较（2026-12-20 起版本代号体系：N1 / N2 / N3…）。
+     *
+     * 规则：
+     *  - release tag 是 `N<数字>`：
+     *      - 当前也是 `N<数字>` → 比数字大小（N2 > N1）；
+     *      - 当前是旧 `v<数字>`（上一代）→ 任何 N 系列都算升级（N 是「下一代第一版」）。
+     *  - release tag 是旧 `v<数字>` → 沿用旧逻辑（parseVersionCode > 当前 versionCode）。
+     */
+    private fun isNewerRelease(releaseTag: String, currentName: String): Boolean {
+        val relN = nSeriesOf(releaseTag)
+        if (relN != null) {
+            val curN = nSeriesOf(currentName)
+            if (curN != null) return relN > curN
+            // 当前是上一代（vN 体系）→ N 系列算升级
+            return true
+        }
+        return parseVersionCode(releaseTag) > currentVersionCode
+    }
+
+    /** `N1` / `n12` → 1 / 12；非 N 系列返回 null。 */
+    private fun nSeriesOf(text: String): Int? {
+        val m = Regex("^[Nn](\\d+)$").find(text.trim()) ?: return null
+        return m.groupValues.getOrNull(1)?.toIntOrNull()
     }
 
     /** 公告是否该弹（版本变了或没静音过）。 */

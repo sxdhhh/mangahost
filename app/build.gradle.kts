@@ -18,12 +18,17 @@ android {
         applicationId = "moe.yzf.comic"
         minSdk = 28
         targetSdk = 37
-        // ★ 2026-12-20：版本号必须随每次 CI 构建递增，否则 UpdateCenter 无法判断更新
-        //   （此前恒为 1/"1.0.0" → 任何 release 的 vN 都 > 1 → 每次启动都弹更新）。
-        //   CI 传入 BUILD_NUMBER=${{ github.run_number }}；本地默认 1。
-                val buildNumber = (System.getenv("BUILD_NUMBER") ?: "1").toIntOrNull() ?: 1
-        versionCode = buildNumber
-        versionName = "v$buildNumber"
+        // ★ 版本代号体系（2026-12-20 起）：N1 / N2 / N3… = 下一代第 N 版。
+        //   唯一真相源是仓库根 `version.properties`（versionName=N1、versionCode=10001）；
+        //   CI 与本地构建读同一文件，发布时 tag / release 名也用 versionName（见 workflow）。
+        //   versionCode 必须单调递增（Android 升级判定），Nn = 10000 + n。
+        val verProps = java.util.Properties().apply {
+            rootProject.file("version.properties").inputStream().use { load(it) }
+        }
+        val verCode = verProps.getProperty("versionCode").trim().toInt()
+        val verName = verProps.getProperty("versionName").trim()
+        versionCode = verCode
+        versionName = verName
     }
 
     signingConfigs {
