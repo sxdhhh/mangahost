@@ -159,8 +159,7 @@ fun UpdateDialog(
                 if (phase == 4) {
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "新版签名与已装旧版不一致（之前装过其它 / 调试签名），系统会报「应用未安装」。
-" +
+                        text = "新版签名与已装旧版不一致（之前装过其它 / 调试签名），系统会报「应用未安装」。\n" +
                             "请先卸载旧版（卸载会清除 App 数据），再重新安装新版。",
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.error,
