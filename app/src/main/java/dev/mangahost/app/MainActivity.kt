@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import dev.mangahost.app.core.RepoStore
 import dev.mangahost.app.core.Repositories
 import dev.mangahost.app.core.UpdateCenter
-import dev.mangahost.app.ui.MainScreen
 import dev.mangahost.app.ui.MangaHostTheme
 import fan.provision.OobeUtils
 

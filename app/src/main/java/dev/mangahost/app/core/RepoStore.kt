@@ -29,15 +29,14 @@ object RepoStore {
 
     /** 标记已拉取（可附带上游 commit sha，用于启动服务时判断上游是否有更新）。
      *
-     * 文件格式：`<时间戳毫秒>
-<sha>`；旧标记只有时间戳，[localSha] 返回 null。
+     * 文件格式：`<时间戳毫秒>` 换行 `<sha>`；旧标记只有时间戳，[localSha] 返回 null。
      */
     fun markFetched(ctx: Context, repoId: String, sha: String? = null) {
         val dir = repoDir(ctx, repoId)
         dir.mkdirs()
+        val nl = System.lineSeparator()
         val text = if (sha.isNullOrBlank()) System.currentTimeMillis().toString()
-        else System.currentTimeMillis().toString() + "
-" + sha
+        else System.currentTimeMillis().toString() + nl + sha
         File(dir, MARKER).writeText(text)
         AppLog.i(TAG, "已标记拉取：$repoId" + (sha?.let { " @${it.take(7)}" } ?: ""))
     }
