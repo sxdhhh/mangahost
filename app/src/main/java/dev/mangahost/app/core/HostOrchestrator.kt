@@ -82,7 +82,10 @@ object HostOrchestrator {
             return
         }
         AppLog.i(TAG, "开始：${info.id}（${info.title}），${info.language}，模式=${mode.label}")
-        stopRuntimes()
+        // ★ 2026-12-20：换源只停 Node/Python，**不停隧道**。
+        //   隧道固定在 LocalForwarder 的 8790 上；换源只 retarget 转发目标，
+        //   老 URL 继续可用 → 不会每换一次源就向 Cloudflare 申请新隧道（429 根因）。
+        stopServices()
         scope.launch {
             try {
                 // ① 拉取（幂等：已拉取直接返回本地目录，不联网）
@@ -180,9 +183,25 @@ object HostOrchestrator {
         val lanUrl = lanAddress(port)
         AppLog.i(TAG, "本机服务就绪：$localUrl")
 
-        // ★ 2026-12-19 修（用户截图：按钮一直「处理中…」）：
-        //   隧道（尤其 429 退避重试）是慢操作，不能挡在 Ready 之前 ——
-        //   先让本机/局域网立即可用，隧道放后台补，成功后再把公网 URL 填进状态。
+        // ★ 2026-12-20：隧道永远指向 LocalForwarder 的固定端口（8790）。
+        //   换源只改转发目标，隧道进程与公网 URL 都不动 → 不再重复申请（429 根因）。
+        val tunnelTarget = LocalForwarder.LISTEN_PORT
+        if (!LocalForwarder.ensureStarted(tunnelTarget)) {
+            AppLog.w(TAG, "本机转发启动失败，跳过隧道")
+            state = State.Ready(repoId, port, localUrl, null, lanUrl)
+            return
+        }
+        LocalForwarder.retarget(port)
+
+        // 已有可用隧道且目标端口一致 → 直接复用，不再向 Cloudflare 申请
+        val oldUrl = TunnelManager.url
+        if (TunnelManager.reusable(tunnelTarget) && oldUrl != null) {
+            AppLog.i(TAG, "复用已有隧道：$oldUrl（不重新申请）")
+            state = State.Ready(repoId, port, localUrl, oldUrl, lanUrl)
+            return
+        }
+
+        // ★ 先把本机/局域网用起来，隧道后台申请（429 重试可能很慢）
         state = State.Ready(repoId, port, localUrl, null, lanUrl)
         AppLog.i(TAG, "完成：本机 $localUrl / 局域网 ${lanUrl ?: "无"} / 公网 隧道后台申请中…")
 
@@ -190,12 +209,11 @@ object HostOrchestrator {
             AppLog.w(TAG, "cloudflared 不可用，跳过隧道")
             return
         }
-        AppLog.i(TAG, "启动 Cloudflare 隧道…")
+        AppLog.i(TAG, "启动 Cloudflare 隧道（→ 127.0.0.1:$tunnelTarget）…")
         tunnelJob?.cancel()
         tunnelJob = scope.launch {
-            val publicUrl = TunnelManager.startWithRetry(ctx, port)
+            val publicUrl = TunnelManager.startWithRetry(ctx, tunnelTarget)
             if (publicUrl != null) {
-                // 只有当前仍是同一仓库/端口时才回填，避免覆盖用户新起的服务
                 val cur = state as? State.Ready
                 if (cur != null && cur.repoId == repoId && cur.port == port) {
                     state = State.Ready(repoId, port, localUrl, publicUrl, lanUrl)
@@ -240,11 +258,18 @@ object HostOrchestrator {
         }
     }
 
+    /** 只停本地服务（换源时用）；**保留隧道与转发器**，URL 可继续复用。 */
+    private fun stopServices() {
+        runCatching { NodeRuntime.stop() }
+        runCatching { PythonRuntime.stop() }
+    }
+
+    /** 全停：服务 + 转发器 + 隧道（用户点「停止服务」/ 退出时用）。 */
     private fun stopRuntimes() {
         runCatching { tunnelJob?.cancel() }
         tunnelJob = null
-        runCatching { NodeRuntime.stop() }
-        runCatching { PythonRuntime.stop() }
+        stopServices()
+        runCatching { LocalForwarder.stop() }
         runCatching { TunnelManager.stop() }
     }
 

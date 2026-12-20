@@ -5,6 +5,7 @@ import android.util.Log
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -16,22 +17,38 @@ import java.util.concurrent.atomic.AtomicReference
  *  - `tunnel --url http://127.0.0.1:<port> --no-autoupdate --edge-ip-version 4 --protocol http2`
  *  - 从 stdout/stderr 正则抓 `https://xxx.trycloudflare.com`
  *
- * ## ★ 2026-12-19 修（用户日志：429 之后干等 40 秒）
+ * ## 生命周期（2026-12-20 关键修复，用户报「换源后 429 限流」）
  *
- * 旧实现只认「URL 行」→ Cloudflare 回 `quick tunnel provisioning failed with
- * status 429`（匿名 quick tunnel 按 IP 限流）时识别不到，只能等满
- * `latch.await(40s)` 才返回 → 日志里 21:38:04 429、21:38:44 才「完成：公网 无」。
+ * 旧行为每次换源都会：
+ *    `stopRuntimes()` → `TunnelManager.stop()` 杀掉 cloudflared 进程
+ *    → `finishReady` 又起一条新的 quick tunnel → **每次换源都向 Cloudflare 申请一条**
+ * 匿名 quick tunnel 按 IP 计申请数，换几次源就撞 429。
  *
- * 现在：读流线程同时识别 **429 / 其它 ERROR / 进程退出** → 立即 countDown 快速失败，
- * `lastError` 写明原因；`startWithRetry()` 带退避重试（429 通常几十秒后恢复）。
+ * 而且旧 `stop()` 只 destroy process，`startWithRetry()` 里的 `Thread.sleep` 和
+ * `start()` 里的 `latch.await` **都不是协程/线程取消点** → 旧 loop 还会继续申请，
+ * 形成「停了又起」的僵尸申请。
+ *
+ * 现在：
+ *  - `generation`（AtomicLong）令牌：`stop()` 递增它并 interrupt 等待；`start()` /
+ *    `startWithRetry()` 每一步都检查自己的 gen 是否还是当前 → 变了就立刻返回，不再申请；
+ *  - `stop()` 等待 reader 线程退出，不留下竞争；
+ *  - 更换服务（Node↔Python）时，由 HostOrchestrator 决定是否复用已有 URL：
+ *    端口固定（8780/8890）→ 存活隧道可以直接复用，**不重新申请**。
+ *  - 429 退避改为指数（20s → 40s → 80s），最多 3 次，避免每 20s 锤一次。
  */
 object TunnelManager {
     private const val TAG = "Tunnel"
     private val URL_RE = Regex("""(https://[a-z0-9][a-z0-9-]*\.trycloudflare\.com)""", RegexOption.IGNORE_CASE)
     private val FAIL_RE = Regex("""provisioning failed with status (\d+)""", RegexOption.IGNORE_CASE)
 
+    /** 当前有效的「运行代次」；stop() 会 +1，让旧 loop 自检退出。 */
+    private val generation = AtomicLong(0)
+
     @Volatile
     private var process: Process? = null
+
+    @Volatile
+    private var readerThread: Thread? = null
 
     @Volatile
     var url: String? = null
@@ -46,6 +63,11 @@ object TunnelManager {
     var rateLimited: Boolean = false
         private set
 
+    /** 隧道成功建立时指向的本地端口（用于判断能否复用）。 */
+    @Volatile
+    var targetPort: Int = 0
+        private set
+
     val isRunning: Boolean
         get() = process?.let { runCatching { it.isAlive }.getOrDefault(false) } ?: false
 
@@ -54,14 +76,31 @@ object TunnelManager {
 
     fun available(ctx: Context): Boolean = cloudflaredExe(ctx).exists()
 
+    /** 已有隧道且仍存活、端口一致 → 可直接复用，不重新申请。 */
+    fun reusable(port: Int): Boolean =
+        isRunning && url != null && targetPort == port && lastError == null
+
+    private fun currentGen(): Long = generation.get()
+
+    /** 等待 latch 但能被 generation 变化打断（每 100ms 巡一次）。 */
+    private fun awaitInterruptible(latch: CountDownLatch, timeoutMs: Long, gen: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (generation.get() != gen) return false
+            if (latch.await(100, TimeUnit.MILLISECONDS)) return true
+        }
+        return latch.count == 0L
+    }
+
     /**
-     * 启动一次隧道（阻塞直到拿到 url / 明确失败 / 超时）。
+     * 启动一次隧道（阻塞直到拿到 url / 明确失败 / 超时 / 被取代）。
      * @param localPort 本地服务端口
      * @param timeoutMs 等待 url 的超时
      * @return 公网 URL，失败返回 null（看 [lastError]）
      */
     fun start(ctx: Context, localPort: Int, timeoutMs: Long = 40_000): String? {
-        if (isRunning && url != null) return url
+        // 复用：进程活着、端口一致、已有 URL → 直接返回，不再向 Cloudflare 申请
+        if (isRunning && url != null && targetPort == localPort && lastError == null) return url
         val exe = cloudflaredExe(ctx)
         if (!exe.exists()) {
             lastError = "找不到 cloudflared：${exe.absolutePath}"
@@ -71,6 +110,8 @@ object TunnelManager {
         lastError = null
         rateLimited = false
         url = null
+        targetPort = localPort
+        val myGen = currentGen()
         return runCatching {
             val target = "http://127.0.0.1:$localPort"
             val pb = ProcessBuilder(
@@ -88,6 +129,12 @@ object TunnelManager {
             }
             pb.redirectErrorStream(true)
             val p = pb.start()
+            // 启动前若 generation 已被 stop() 推进（并发换源），立刻撤销这次申请
+            if (currentGen() != myGen) {
+                runCatching { p.destroyForcibly() }
+                lastError = "已被取代"
+                return null
+            }
             process = p
 
             val latch = CountDownLatch(1)
@@ -122,7 +169,7 @@ object TunnelManager {
                         }
                     }
                 }
-            }.apply { isDaemon = true; name = "tunnel-reader" }.start()
+            }.apply { isDaemon = true; name = "tunnel-reader" }.also { readerThread = it }.start()
 
             // 进程退出也要唤醒（否则同样干等满 timeout）
             Thread {
@@ -135,7 +182,12 @@ object TunnelManager {
                 }
             }.apply { isDaemon = true; name = "tunnel-wait" }.start()
 
-            val got = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            val got = awaitInterruptible(latch, timeoutMs, myGen)
+            if (currentGen() != myGen) {
+                // 被 stop()/新一次 start() 取代：不要动 url/lastError（可能是新隧道写下的）
+                AppLog.i(TAG, "隧道启动已被新的操作取代，提前结束")
+                return null
+            }
             if (got) {
                 val e = errRef.get()
                 if (e != null) {
@@ -156,9 +208,11 @@ object TunnelManager {
     }
 
     /**
-     * 带退避重试的启动：429 通常几十秒后恢复。
+     * 带指数退避的启动：429 通常几十秒~几分钟后恢复。
+     * 每一步都检查 generation → 被 stop() 取代时立刻退出，不再申请。
+     *
      * @param attempts  最多尝试次数
-     * @param backoffMs 每次失败后的等待（线性递增）
+     * @param backoffMs 首次等待；之后 2 倍递增（20s → 40s → 80s）
      */
     fun startWithRetry(
         ctx: Context,
@@ -167,29 +221,52 @@ object TunnelManager {
         backoffMs: Long = 20_000,
         timeoutMs: Long = 40_000,
     ): String? {
+        val myGen = currentGen()
         var last: String? = null
+        var wait = backoffMs
         for (i in 1..attempts) {
+            if (currentGen() != myGen) return null
             val u = start(ctx, localPort, timeoutMs)
             if (u != null) return u
+            if (currentGen() != myGen) return null
             last = lastError
             if (i < attempts) {
-                val wait = backoffMs * i
                 AppLog.w(TAG, "隧道第 $i 次失败（${last ?: "未知"}），${wait / 1000}s 后重试…")
-                runCatching { Thread.sleep(wait) }
+                // 分段 sleep，可被 stop() 打断
+                val end = System.currentTimeMillis() + wait
+                while (System.currentTimeMillis() < end) {
+                    if (currentGen() != myGen) return null
+                    runCatching { Thread.sleep(100) }
+                }
+                wait *= 2
             }
         }
         lastError = last
         return null
     }
 
-    fun stop() {
-        val p = process ?: return
+    /**
+     * 停止隧道（可打断正在等待的 start/startWithRetry）。
+     * @param clearUrl 是否清空公网 URL（默认 true；换源复用场景由调用方决定）
+     */
+    fun stop(clearUrl: Boolean = true) {
+        generation.incrementAndGet()          // 让旧 loop 自检退出
+        val p = process
         process = null
-        runCatching {
-            p.destroy()
-            if (!p.waitFor(3, TimeUnit.SECONDS)) p.destroyForcibly()
+        if (p != null) {
+            runCatching {
+                p.destroy()
+                if (!p.waitFor(3, TimeUnit.SECONDS)) p.destroyForcibly()
+            }
         }
-        url = null
-        AppLog.i(TAG, "隧道已停止")
+        readerThread?.interrupt()
+        readerThread = null
+        if (clearUrl) {
+            url = null
+            targetPort = 0
+            AppLog.i(TAG, "隧道已停止")
+        } else {
+            AppLog.i(TAG, "隧道等待被中断（保留 URL 复用）")
+        }
     }
 }
