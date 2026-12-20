@@ -66,7 +66,7 @@ public class CongratulationFragment extends BaseFragment implements IOnFocusList
     private View mGlowEffectView;
     private View mContentView;
     private ImageView mLogoImage;
-    private ImageView mTextLogoImage;
+    private TextView mTextLogoImage;
     private View mLogoImageWrapper;
     private View mNext;
     private View mNextView;
@@ -153,7 +153,6 @@ public class CongratulationFragment extends BaseFragment implements IOnFocusList
 
             if (mTextLogoImage != null) {
                 setupViewBlur(mTextLogoImage, true, new int[]{-867546550, -11579569, -15011328}, new int[]{19, 100, 106});
-                mTextLogoImage.setImageResource(R.drawable.provision_text_logo_image);
             }
             if (mNext != null) {
                 setupViewBlur(mNext, true, new int[]{-12763843, -15021056}, new int[]{100, 106});

@@ -95,16 +95,12 @@ public class TermsAndStatementFragment extends BaseFragment {
             }
             mNextView.setEnabled(mAgreeCheckBox.isChecked());
             mNextView.setAlpha(mAgreeCheckBox.isChecked() ? OobeUtils.NO_ALPHA : OobeUtils.HALF_ALPHA);
+            // [MangaHost] 去掉原 HyperCeiler 的验证码弹窗：勾选即同意（原文案没有验证码，用户会被卡住）。
             mAgreeCheckBox.setOnClickListener(v -> {
-                if (mAgreeCheckBox.isChecked()) {
-                    mAgreeCheckBox.setChecked(false);
-                    showVerificationDialog(success -> {
-                        if (success) {
-                            handleNextClick();
-                            mAgreeCheckBox.setChecked(true);
-                        }
-                    });
-                }
+                boolean checked = mAgreeCheckBox.isChecked();
+                mNextView.setEnabled(checked);
+                mNextView.setAlpha(checked ? OobeUtils.NO_ALPHA : OobeUtils.HALF_ALPHA);
+                OobeUtils.saveOperatorState(requireContext(), "cm_pick_status", checked);
             });
             mAgreeCheckBox.setOnCheckedChangeListener((v, isChecked) -> {
                 mNextView.setEnabled(isChecked);

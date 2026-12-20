@@ -49,10 +49,10 @@ public class TermsTitleSpan extends ClickableSpan {
         Log.i("TermsAndStatementFragment", " here is TermsTitleSpan onClick ");
         if (mHiperlinkType == 2) {
             Log.i("TermsAndStatementFragment", " here is User Agreement click ");
-            TermsAndStatementBottomSheet.loadMarkdown("https://raw.githubusercontent.com/ReChronoRain/website/main/Protocol.md");
+            TermsAndStatementBottomSheet.loadMarkdown("https://raw.githubusercontent.com/sxdhhh/mangahost/main/README.md");
         } else if (mHiperlinkType == 1) {
             Log.i("TermsAndStatementFragment", " here is Privacy Policy click ");
-            TermsAndStatementBottomSheet.loadMarkdown("https://raw.githubusercontent.com/ReChronoRain/website/main/Privacy.md");
+            TermsAndStatementBottomSheet.loadMarkdown("https://raw.githubusercontent.com/sxdhhh/mangahost/main/README.md");
         }
         sheet.show();
     }

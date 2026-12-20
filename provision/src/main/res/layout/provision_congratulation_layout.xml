@@ -63,12 +63,20 @@
                     android:layout_gravity="center"
                     android:src="@drawable/provision_logo_image_lite" />
 
-                <ImageView
+                <TextView
                     android:id="@+id/text_logo_image"
                     android:layout_width="@dimen/provision_startup_logo_width_thirteen"
                     android:layout_height="@dimen/provision_startup_logo_height_thirteen"
                     android:layout_marginTop="20dp"
-                    android:src="@drawable/provision_text_logo_image_lite" />
+                    android:gravity="center"
+                    android:fontFamily="sans-serif-black"
+                    android:text="@string/provision_brand_name"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="36sp"
+                    android:letterSpacing="0.02"
+                    android:maxLines="1"
+                    android:contentDescription="@null"
+                    android:importantForAccessibility="no" />
 
                 <TextView
                     android:id="@+id/system_state_text"
