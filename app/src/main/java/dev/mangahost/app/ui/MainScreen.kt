@@ -67,6 +67,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Pause
 import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.icon.extended.Refresh
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -189,25 +190,18 @@ fun HomePage(modifier: Modifier = Modifier) {
                     }
                 }
             }
-            // ---- 源模式：恢复旧版 SourceChip 双选 ----
+            // ---- 源：保持 OverlayDropdownPreference（用户说源控件不改）----
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
-                Column(Modifier.padding(12.dp)) {
-                    MiuixText(
-                        text = "源",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MiuixTheme.colorScheme.onSurfaceContainer,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SourceChip("官方源", AppSettings.sourceMode == HostOrchestrator.SourceMode.OFFICIAL) {
-                            AppSettings.sourceMode = HostOrchestrator.SourceMode.OFFICIAL
-                        }
-                        SourceChip("镜像源", AppSettings.sourceMode == HostOrchestrator.SourceMode.MIRROR) {
-                            AppSettings.sourceMode = HostOrchestrator.SourceMode.MIRROR
-                        }
-                    }
-                }
+                OverlayDropdownPreference(
+                    items = HostOrchestrator.SourceMode.entries.map { it.label },
+                    selectedIndex = HostOrchestrator.SourceMode.entries.indexOf(AppSettings.sourceMode)
+                        .coerceAtLeast(0),
+                    title = "源",
+                    summary = "上游仓库从官方源或镜像源拉取",
+                    onSelectedIndexChange = { index ->
+                        HostOrchestrator.SourceMode.entries.getOrNull(index)?.let { AppSettings.sourceMode = it }
+                    },
+                )
             }
             // ---- 启动 / 停止 ----
             val busy = HostOrchestrator.state is HostOrchestrator.State.Fetching ||
@@ -454,27 +448,4 @@ private fun SelectableRow(label: String, value: String) {
             )
         }
     }
-}
-
-/** 源模式双选芯片（旧版样式，选中/未选中底色与文字色平滑过渡）。 */
-@Composable
-private fun SourceChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val bg by animateColorAsState(
-        targetValue = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.secondaryVariant,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-        label = "chipBg",
-    )
-    val fg by animateColorAsState(
-        targetValue = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSecondaryVariant,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-        label = "chipFg",
-    )
-    TextButton(
-        text = label,
-        onClick = onClick,
-        colors = ButtonDefaults.textButtonColors(
-            color = bg,
-            textColor = fg,
-        ),
-    )
 }
