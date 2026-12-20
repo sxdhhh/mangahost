@@ -91,6 +91,7 @@ private fun ConnCard(context: android.content.Context) {
                 MiuixText(
                     text = when {
                         state == WearableBridge.ConnState.PKG_MISMATCH -> "包名不匹配"
+                        state == WearableBridge.ConnState.SIG_MISMATCH -> "签名不一致"
                         connected && hs == WatchSync.Handshake.READY -> "已握手"
                         connected -> "已连接"
                         state == WearableBridge.ConnState.NO_PERMISSION -> "未授权"
@@ -111,6 +112,11 @@ private fun ConnCard(context: android.content.Context) {
                 Hint("小米穿戴 SDK 按「本机包名」路由消息，只能投递到手表上同包名的快应用。")
                 Hint("解决办法：把 applicationId 改成 ${WearableBridge.WATCH_PKG}（与腕上漫画同包名），" +
                     "或改用 AstroBox 的 BLE 通道（按包名发 thirdparty_app 包）。")
+            }
+            if (WearableBridge.signatureMismatch) {
+                Hint("包名已对齐（${WearableBridge.hostPackage}），但签名指纹与手表快应用不同：" +
+                    "小米运动健康要求手机 APK 与手表 RPK 同签名（fingerprint verify failed）。")
+                Hint("解决办法：用与手表 RPK 相同的证书签名（或改用 AstroBox 的 BLE 通道，它不校验签名）。")
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(

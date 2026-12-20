@@ -126,6 +126,12 @@ object WatchSync {
             "手表上是 ${WearableBridge.WATCH_PKG}）。要么把 applicationId 改成 ${WearableBridge.WATCH_PKG}，" +
             "要么改用 AstroBox 的 BLE 通道（它按包名发 thirdparty_app 包）。"
 
+    /** 签名指纹不一致时的提示。 */
+    fun signatureMismatchHint(): String =
+        "包名已对齐（${WearableBridge.hostPackage}），但签名指纹与手表快应用不同：" +
+            "小米运动健康要求手机 APK 与手表 RPK 同签名（fingerprint verify failed）。" +
+            "需要同证书签名（或换用 AstroBox 的 BLE 通道）。"
+
     /** 握手：唤起腕上漫画 → 每 500ms 发 hs_ping → 等 hs_pong。 */
     fun startHandshake(ctx: Context) {
         init(ctx)
@@ -135,6 +141,12 @@ object WatchSync {
             handshake = Handshake.FAILED
             handshakeMessage = packageMismatchHint()
             log("握手跳过：${WearableBridge.lastError ?: "包名不匹配"}")
+            return
+        }
+        if (WearableBridge.signatureMismatch) {
+            handshake = Handshake.FAILED
+            handshakeMessage = signatureMismatchHint()
+            log("握手跳过：${WearableBridge.lastError ?: "签名不一致"}")
             return
         }
         session = "hs" + System.nanoTime()
@@ -166,12 +178,15 @@ object WatchSync {
             WearableBridge.send(ping) { ok, _ ->
                 if (!ok) {
                     // 包名不匹配 / 无节点：停掉轮询，不每 500ms 刷日志
-                    if (WearableBridge.packageMismatch || WearableBridge.nodeId == null) {
+                    if (WearableBridge.packageMismatch || WearableBridge.signatureMismatch || WearableBridge.nodeId == null) {
                         pingJob?.cancel(false)
                         pingJob = null
                         handshake = Handshake.FAILED
-                        handshakeMessage = if (WearableBridge.packageMismatch) packageMismatchHint()
-                            else "手环未连接"
+                        handshakeMessage = when {
+                            WearableBridge.packageMismatch -> packageMismatchHint()
+                            WearableBridge.signatureMismatch -> signatureMismatchHint()
+                            else -> "手环未连接"
+                        }
                         log("握手中止：${WearableBridge.lastError ?: handshakeMessage}")
                     }
                 }

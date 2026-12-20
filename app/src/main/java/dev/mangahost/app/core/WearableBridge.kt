@@ -60,7 +60,7 @@ object WearableBridge {
     const val WATCH_LAUNCH_URI = "hap://app/$WATCH_PKG/pages/index"
 
     /** 连接状态（UI 直接读）。 */
-    enum class ConnState { IDLE, NO_PERMISSION, NO_NODE, READY, PKG_MISMATCH }
+    enum class ConnState { IDLE, NO_PERMISSION, NO_NODE, READY, PKG_MISMATCH, SIG_MISMATCH }
 
     var state: ConnState by mutableStateOf(ConnState.IDLE)
         private set
@@ -88,6 +88,14 @@ object WearableBridge {
      * 为 true 时 UI 应显示可执行提示，而不是继续重试。
      */
     var packageMismatch: Boolean by mutableStateOf(false)
+        private set
+
+    /**
+     * 签名不匹配：包名已一致（moe.yzf.comic），但小米运动健康比对手机 APK 的
+     * 签名指纹与手表快应用的签名指纹不一致 → `RESULT_SIGNATURE_VERIFY_FAILED`
+     * （异常文案「fingerprint verify failed」）。
+     */
+    var signatureMismatch: Boolean by mutableStateOf(false)
         private set
 
     /** 手表上是否装了腕上漫画（isWearAppInstalled(WATCH_PKG) 的结果，null=未查）。 */
@@ -148,6 +156,7 @@ object WearableBridge {
     fun refresh() {
         lastError = null
         packageMismatch = false
+        signatureMismatch = false
         watchAppInstalled = null
         resolveNode()
     }
@@ -225,6 +234,8 @@ object WearableBridge {
                         listenerBound = true
                     } else if (isPackageNotInstalled(msg)) {
                         markPackageMismatch("注册消息监听")
+                    } else if (isSignatureVerifyFailed(msg)) {
+                        markSignatureMismatch("注册消息监听")
                     } else {
                         AppLog.w(TAG, "注册消息监听失败：$msg")
                     }
@@ -238,6 +249,21 @@ object WearableBridge {
         msg.contains("app not installed", ignoreCase = true) ||
             msg.contains("PACKAGE_NOT_INSTALLED", ignoreCase = true) ||
             msg.contains("package not installed", ignoreCase = true)
+
+    private fun isSignatureVerifyFailed(msg: String): Boolean =
+        msg.contains("fingerprint verify failed", ignoreCase = true) ||
+            msg.contains("SIGNATURE_VERIFY_FAILED", ignoreCase = true) ||
+            msg.contains("signature verify", ignoreCase = true) ||
+            msg.contains("fingerprint", ignoreCase = true)
+
+    private fun markSignatureMismatch(where: String) {
+        if (signatureMismatch) return
+        signatureMismatch = true
+        state = ConnState.SIG_MISMATCH
+        lastError = "签名指纹不一致：包名已对齐（$hostPackage），但本 APK 的签名指纹与手表快应用的签名不同，" +
+            "小米运动健康拒绝投递（$where）"
+        AppLog.w(TAG, lastError ?: "")
+    }
 
     private fun markPackageMismatch(where: String) {
         if (packageMismatch) return
@@ -292,6 +318,10 @@ object WearableBridge {
             postResult(onResult, false, "包名不匹配：手表上没有 $hostPackage 的同名快应用")
             return
         }
+        if (signatureMismatch) {
+            postResult(onResult, false, "签名指纹不一致：本 APK 签名与手表快应用不同")
+            return
+        }
         val id = nodeId
         val api = messageApi
         if (id == null || api == null) {
@@ -310,6 +340,9 @@ object WearableBridge {
                     if (isPackageNotInstalled(raw)) {
                         markPackageMismatch("发送消息")
                         postResult(onResult, false, "包名不匹配：手表上没有 $hostPackage 的同名快应用")
+                    } else if (isSignatureVerifyFailed(raw)) {
+                        markSignatureMismatch("发送消息")
+                        postResult(onResult, false, "签名指纹不一致：本 APK 签名与手表快应用不同")
                     } else {
                         val msg = "发送失败：$raw"
                         lastError = msg

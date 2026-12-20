@@ -361,14 +361,14 @@ fun <T> FloatingBottomBar(
         }
     }
 
-    // 一个 tab = 图标 + 文字，垂直居中；最小宽 76dp（四个才排得下）。
+    // 一个 tab = 图标 + 文字，垂直居中；最小宽 76dp（四个才排得下；2026-12-20 用户要求「tab 栏还是调短点」：92 → 76）。
     val tabsContent: @Composable RowScope.() -> Unit = {
         val scale = LocalFloatingBottomBarTabScale.current
         val contentColor = LocalFloatingBottomBarContentColor.current
         items.forEachIndexed { index, item ->
             Column(
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 92.dp)
+                    .defaultMinSize(minWidth = 76.dp)
                     .semantics(mergeDescendants = true) {
                         selected = index == currentIndex
                         role = Role.Tab
