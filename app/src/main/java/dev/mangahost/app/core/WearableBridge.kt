@@ -18,22 +18,32 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 小米穿戴 SDK（xms-wearable 1.4）通道封装 —— 手机侧与手表「腕上漫画」（`moe.yzf.comic`）直连。
+ * 小米穿戴 SDK（xms-wearable 1.4）通道封装。
  *
- * 通道：`MessageApi` ↔ 手表 `@system.interconnect`，经手机上安装的「小米运动健康」转发。
- * 结构直接照搬 NexioSchedule `wearable/WearableScheduleSync.kt`（同一个 SDK、同一套坑）：
+ * ## 关键事实（2026-12-20 实测 + SDK 字节码核对）
  *
- *  - 必须先 `AuthApi.checkPermissions/requestPermission(DEVICE_MANAGER)`，否则 bind/send 报 permission denied；
- *  - **权限必须按 `Permission.name` 比较**：SDK 的 `Permission` 没有重写 `equals()`，
- *    `requestPermission` 回传的是 AIDL 反序列化出的新实例，`it == Permission.DEVICE_MANAGER` 恒 false；
- *  - 节点用 `NodeApi.connectedNodes` 取第一个；`node.id` 是消息路由用的节点 id，`node.name` 是显示名；
- *  - `MessageApi.addListener(id, listener)` 注册后，`OnMessageReceivedListener { nodeId, bytes }` 收手表消息；
- *  - 手表端 interconnect 连接随页面建立，App 不在前台时 `sendMessage` 会失败 →
- *    `NodeApi.launchWearApp(id, "hap://app/moe.yzf.comic/pages/index")` 唤起它。
+ * `MessageApi.sendMessage(nodeId, bytes)` **没有包名参数**，SDK 的 AIDL
+ * `IWearableInterface.I(String,[B,IMessageCallback)` 也只收 nodeId。
+ * 包名由「小米运动健康」按 `Binder.getCallingUid()` 推出 → **消息只能投递到与
+ * 本 App 同包名的手表快应用**。
  *
- * 本类只负责「通道」（节点 / 授权 / 收发 / 唤起），协议在 [WatchSync]。
+ * 实测日志：`注册消息监听失败：app not installed` / `发送失败：app not installed`
+ * （`Status.RESULT_PACKAGE_NOT_INSTALLED`）。因为本 App 包名是 `dev.mangahost.app`，
+ * 手表上装的是 `moe.yzf.comic`（腕上漫画）→ 永远投不进去。
  *
- * 状态全部是 Compose `mutableStateOf`，UI 直接读即可重组。
+ * 同一结论见 NexioSchedule 的注释：「手表 rpk 与 APK 必须同包名（com.haooz.chedule）
+ * 且同签名；签名不符时 sendMessage 失败」。
+ *
+ * 而 AstroBox（桌面/手机宿主）能对任意包名发消息，是因为它走**自研 BLE 协议**
+ * （`WearPacket.thirdparty_app` 里带 `package_name` 字段），不走 xms-wearable。
+ *
+ * ## 所以本类现在做什么
+ *
+ * 1. 不再每 500ms 刷 `hs_ping`（`app not installed` 时立刻停，不浪费时间/电量）；
+ * 2. 把 `app not installed` 翻译成可执行提示（[packageMismatch]）；
+ * 3. 用 `isWearAppInstalled(WATCH_PKG)` 区分「手表没装腕上漫画」与「包名不匹配」；
+ * 4. 保留节点 / 授权 / 监听 / 唤起 / 收发全套能力 —— 一旦手机包名与手表快应用一致
+ *    （例如把 applicationId 改为 `moe.yzf.comic`，或装同包名桥接快应用），同一条路直接通。
  */
 object WearableBridge {
     private const val TAG = "WearableBridge"
@@ -45,7 +55,7 @@ object WearableBridge {
     const val WATCH_LAUNCH_URI = "hap://app/$WATCH_PKG/pages/index"
 
     /** 连接状态（UI 直接读）。 */
-    enum class ConnState { IDLE, NO_PERMISSION, NO_NODE, READY }
+    enum class ConnState { IDLE, NO_PERMISSION, NO_NODE, READY, PKG_MISMATCH }
 
     var state: ConnState by mutableStateOf(ConnState.IDLE)
         private set
@@ -66,6 +76,21 @@ object WearableBridge {
 
     /** 是否已注册消息监听。 */
     var listenerBound: Boolean by mutableStateOf(false)
+        private set
+
+    /**
+     * 包名不匹配：SDK 按手机包名路由，手表上没有同包名快应用。
+     * 为 true 时 UI 应显示可执行提示，而不是继续重试。
+     */
+    var packageMismatch: Boolean by mutableStateOf(false)
+        private set
+
+    /** 手表上是否装了腕上漫画（isWearAppInstalled(WATCH_PKG) 的结果，null=未查）。 */
+    var watchAppInstalled: Boolean? by mutableStateOf(null)
+        private set
+
+    /** 本 App 包名（诊断显示用）。 */
+    var hostPackage: String = ""
         private set
 
     private var appContext: Context? = null
@@ -93,8 +118,8 @@ object WearableBridge {
     @Synchronized
     fun init(ctx: Context) {
         appContext = ctx.applicationContext
+        hostPackage = ctx.packageName
         if (!initialized.compareAndSet(false, true)) {
-            // 已初始化：只重新扫一次节点
             resolveNode()
             return
         }
@@ -109,14 +134,16 @@ object WearableBridge {
             initialized.set(false)
             return
         }
+        AppLog.i(TAG, "xms-wearable 初始化完成（本机包名 $hostPackage，目标快应用 $WATCH_PKG）")
         resolveNode()
         startNodeWatcher()
-        AppLog.i(TAG, "xms-wearable 初始化完成")
     }
 
     /** 重新扫节点（UI「连接手环」按钮）。 */
     fun refresh() {
         lastError = null
+        packageMismatch = false
+        watchAppInstalled = null
         resolveNode()
     }
 
@@ -142,10 +169,15 @@ object WearableBridge {
                     val changed = nodeId != first.id
                     nodeId = first.id
                     nodeName = first.name
-                    AppLog.i(TAG, "节点就绪：id=${first.id} name=${first.name} changed=$changed")
+                    if (changed) AppLog.i(TAG, "节点就绪：id=${first.id} name=${first.name}")
                     bindListener(first.id)
                     ensurePermission(first.id) { ok ->
-                        if (ok) state = ConnState.READY else state = ConnState.NO_PERMISSION
+                        if (ok) {
+                            state = ConnState.READY
+                            probeWatchApp()
+                        } else {
+                            state = ConnState.NO_PERMISSION
+                        }
                     }
                 }
                 .addOnFailureListener { e ->
@@ -154,6 +186,22 @@ object WearableBridge {
                 }
         } catch (t: Throwable) {
             AppLog.w(TAG, "resolveNode 异常：${t.message}")
+        }
+    }
+
+    /** 查手表上是否装了腕上漫画（区分「没装」与「包名不匹配」）。 */
+    private fun probeWatchApp() {
+        if (watchAppInstalled != null) return
+        val api = nodeApi ?: return
+        runCatching {
+            api.isWearAppInstalled(WATCH_PKG)
+                .addOnSuccessListener { installed ->
+                    watchAppInstalled = installed == true
+                    AppLog.i(TAG, "手表是否已装 $WATCH_PKG：$installed")
+                }
+                .addOnFailureListener { e ->
+                    AppLog.w(TAG, "isWearAppInstalled 失败：${e.message}")
+                }
         }
     }
 
@@ -170,7 +218,8 @@ object WearableBridge {
                     val msg = e.message ?: ""
                     if (msg.contains("registered")) {
                         listenerBound = true
-                        AppLog.i(TAG, "消息监听已注册（重复注册）")
+                    } else if (isPackageNotInstalled(msg)) {
+                        markPackageMismatch("注册消息监听")
                     } else {
                         AppLog.w(TAG, "注册消息监听失败：$msg")
                     }
@@ -178,6 +227,19 @@ object WearableBridge {
         } catch (t: Throwable) {
             AppLog.w(TAG, "注册消息监听异常：${t.message}")
         }
+    }
+
+    private fun isPackageNotInstalled(msg: String): Boolean =
+        msg.contains("app not installed", ignoreCase = true) ||
+            msg.contains("PACKAGE_NOT_INSTALLED", ignoreCase = true) ||
+            msg.contains("package not installed", ignoreCase = true)
+
+    private fun markPackageMismatch(where: String) {
+        if (packageMismatch) return
+        packageMismatch = true
+        state = ConnState.PKG_MISMATCH
+        lastError = "手表上没有与本机同包名（$hostPackage）的快应用，消息投递被拒（$where）"
+        AppLog.w(TAG, lastError ?: "")
     }
 
     /** 先查 DEVICE_MANAGER，没有再请求；回调 ok。 */
@@ -218,14 +280,17 @@ object WearableBridge {
 
     /**
      * 发送一条文本消息到手表（UTF-8 JSON）。
-     * 失败回调给出可读原因；不自动唤起（唤起由协议层按需调用 [launchWatchApp]）。
+     * 失败回调给出可读原因；`app not installed` 会置 [packageMismatch] 并返回专门文案。
      */
     fun send(text: String, onResult: ((Boolean, String) -> Unit)? = null) {
+        if (packageMismatch) {
+            postResult(onResult, false, "包名不匹配：手表上没有 $hostPackage 的同名快应用")
+            return
+        }
         val id = nodeId
         val api = messageApi
         if (id == null || api == null) {
-            val msg = "手环未连接"
-            postResult(onResult, false, msg)
+            postResult(onResult, false, "手环未连接")
             return
         }
         try {
@@ -236,10 +301,16 @@ object WearableBridge {
                     postResult(onResult, true, "已发送 ${bytes.size}B")
                 }
                 .addOnFailureListener { e ->
-                    val msg = "发送失败：${e.message}"
-                    lastError = msg
-                    AppLog.w(TAG, "$msg（${bytes.size}B）")
-                    postResult(onResult, false, msg)
+                    val raw = e.message ?: ""
+                    if (isPackageNotInstalled(raw)) {
+                        markPackageMismatch("发送消息")
+                        postResult(onResult, false, "包名不匹配：手表上没有 $hostPackage 的同名快应用")
+                    } else {
+                        val msg = "发送失败：$raw"
+                        lastError = msg
+                        AppLog.w(TAG, "$msg（${bytes.size}B）")
+                        postResult(onResult, false, msg)
+                    }
                 }
         } catch (t: Throwable) {
             val msg = "发送异常：${t.message}"
@@ -270,7 +341,10 @@ object WearableBridge {
             return
         }
         api.isWearAppInstalled(WATCH_PKG)
-            .addOnSuccessListener { installed -> onResult(installed == true) }
+            .addOnSuccessListener { installed ->
+                watchAppInstalled = installed == true
+                onResult(installed == true)
+            }
             .addOnFailureListener { onResult(false) }
     }
 

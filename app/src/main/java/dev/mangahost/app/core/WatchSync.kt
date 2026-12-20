@@ -120,10 +120,23 @@ object WatchSync {
         log("已初始化（等待手环连接）")
     }
 
+    /** 包名不匹配时的可执行提示（xms-wearable 按本机包名路由，见 [WearableBridge] 注释）。 */
+    fun packageMismatchHint(): String =
+        "小米穿戴 SDK 只能向「与本机同包名」的手表快应用发消息（本机 ${WearableBridge.hostPackage}，" +
+            "手表上是 ${WearableBridge.WATCH_PKG}）。要么把 applicationId 改成 ${WearableBridge.WATCH_PKG}，" +
+            "要么改用 AstroBox 的 BLE 通道（它按包名发 thirdparty_app 包）。"
+
     /** 握手：唤起腕上漫画 → 每 500ms 发 hs_ping → 等 hs_pong。 */
     fun startHandshake(ctx: Context) {
         init(ctx)
         if (handshake == Handshake.PINGING) return
+        // 包名不匹配（SDK 按本机包名路由，手表上没有同名快应用）：直接给提示，不刷 hs_ping
+        if (WearableBridge.packageMismatch) {
+            handshake = Handshake.FAILED
+            handshakeMessage = packageMismatchHint()
+            log("握手跳过：${WearableBridge.lastError ?: "包名不匹配"}")
+            return
+        }
         session = "hs" + System.nanoTime()
         handshake = Handshake.PINGING
         handshakeMessage = "正在连接快应用…"
@@ -151,7 +164,17 @@ object WatchSync {
                 return@scheduleAtFixedRate
             }
             WearableBridge.send(ping) { ok, _ ->
-                if (!ok) log("hs_ping 发送失败")
+                if (!ok) {
+                    // 包名不匹配 / 无节点：停掉轮询，不每 500ms 刷日志
+                    if (WearableBridge.packageMismatch || WearableBridge.nodeId == null) {
+                        pingJob?.cancel(false)
+                        pingJob = null
+                        handshake = Handshake.FAILED
+                        handshakeMessage = if (WearableBridge.packageMismatch) packageMismatchHint()
+                            else "手环未连接"
+                        log("握手中止：${WearableBridge.lastError ?: handshakeMessage}")
+                    }
+                }
             }
         }, 1, 500, TimeUnit.MILLISECONDS)
     }

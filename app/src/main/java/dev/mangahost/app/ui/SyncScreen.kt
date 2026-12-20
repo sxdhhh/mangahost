@@ -90,6 +90,7 @@ private fun ConnCard(context: android.content.Context) {
                 MiuixText("手环连接", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 MiuixText(
                     text = when {
+                        state == WearableBridge.ConnState.PKG_MISMATCH -> "包名不匹配"
                         connected && hs == WatchSync.Handshake.READY -> "已握手"
                         connected -> "已连接"
                         state == WearableBridge.ConnState.NO_PERMISSION -> "未授权"
@@ -102,8 +103,15 @@ private fun ConnCard(context: android.content.Context) {
             }
             Hint("手表应用：腕上漫画（${WearableBridge.WATCH_PKG}）")
             WearableBridge.nodeName?.let { Hint("节点：$it") }
+            Hint("本机包名：${WearableBridge.hostPackage}")
+            WearableBridge.watchAppInstalled?.let { Hint("手表已装腕上漫画：${if (it) "是" else "否"}") }
             Hint(WatchSync.handshakeMessage)
             WearableBridge.lastError?.let { Hint("错误：$it") }
+            if (WearableBridge.packageMismatch) {
+                Hint("小米穿戴 SDK 按「本机包名」路由消息，只能投递到手表上同包名的快应用。")
+                Hint("解决办法：把 applicationId 改成 ${WearableBridge.WATCH_PKG}（与腕上漫画同包名），" +
+                    "或改用 AstroBox 的 BLE 通道（按包名发 thirdparty_app 包）。")
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = {
