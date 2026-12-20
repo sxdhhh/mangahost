@@ -309,26 +309,35 @@ private fun StartupPage(onNext: (Float, Float) -> Unit) {
         btnScale.animateTo(1f, tween(durationMillis = 450, easing = Curve.CubicOut))
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.White)
-            // ★ backdrop 采样层：textureBlur 的「背景」来自这里
-            .layerBackdrop(backdrop),
-    ) {
-        // ① 彩色渐变背景（原版 provision_logo_image_bg.webp，centerCrop）
-        Image(
-            painter = painterResource(R.drawable.mh_startup_bg),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        // ② AGSL 光晕（glow.glsl 逐字搬运；原版 RenderViewLayout）
-        HyperCeilerStartupGlow(
-            modifier = Modifier.fillMaxSize(),
-            circleYOffset = 0.1f,
-            showCircle = true,
-        )
+    Box(modifier = Modifier.fillMaxSize().background(Color.White)) {
+        // ★★ 2026-12-20 崩溃修复（v24 闪退：libhwui RenderNode::prepareTreeImpl
+        //    无限嵌套 → RenderThread 栈溢出）：**采样层只能包含背景，不能包含
+        //    读取它的 textureBlur 子树**。
+        //    上一版把 `.layerBackdrop(backdrop)` 挂在根 Box 上，根 Box 里还有
+        //    textureBlur(backdrop) 的 logo/字标 → LayerBackdropNode.draw 的
+        //    recordLayer 把 textBlur 节点（它会 drawLayer 同一个 graphicsLayer）
+        //    又录了进去 → 自引用递归（Praxis 记录过同款：采样层只放背景）。
+        //    现在：采样层 = 独立 Box，只有 bg + glow 两层。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(backdrop),
+        ) {
+            // ① 彩色渐变背景（原版 provision_logo_image_bg.webp，centerCrop）
+            Image(
+                painter = painterResource(R.drawable.mh_startup_bg),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // ② AGSL 光晕（glow.glsl 逐字搬运；原版 RenderViewLayout）
+            HyperCeilerStartupGlow(
+                modifier = Modifier.fillMaxSize(),
+                circleYOffset = 0.1f,
+                showCircle = true,
+            )
+        }
+
 
         Column(
             modifier = Modifier
