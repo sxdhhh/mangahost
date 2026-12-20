@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,8 +27,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mangahost.app.R
 import dev.mangahost.app.core.effect.HyperCeilerStartupGlow
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -192,6 +193,15 @@ private fun StartupPage(onNext: () -> Unit) {
     val textAlpha = remember { Animatable(0f) }
     val btnScale = remember { Animatable(0.9f) }
     val btnAlpha = remember { Animatable(0f) }
+    // ★ 字标/图标的渐变色流动相位（0→1 循环）
+    val shimmer = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            shimmer.animateTo(1f, tween(durationMillis = 2400, easing = LinearEasing))
+            shimmer.snapTo(0f)
+        }
+    }
 
     // 每段动画在**同一协程里顺序 animateTo**：Animatable.animateTo 互斥，
     // 并发调用会被后一次取消前一次（旧的「没动画」根因）。
@@ -243,10 +253,8 @@ private fun StartupPage(onNext: () -> Unit) {
             // 原版：weight 30 的空间
             Spacer(Modifier.weight(30f))
 
-            // ③ logo 90dp（原版 logo_image，gravity center）
-            Image(
-                painter = painterResource(R.drawable.ic_launcher),
-                contentDescription = "MangaHost",
+            // ③ logo 90dp（原版 logo_image，gravity center）+ 渐变扫光（用户：图标有渐变色动画）
+            Box(
                 modifier = Modifier
                     .size(90.dp)
                     .graphicsLayer {
@@ -255,7 +263,28 @@ private fun StartupPage(onNext: () -> Unit) {
                         alpha = logoAlpha.value
                     }
                     .clip(RoundedCornerShape(22.dp)),
-            )
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher),
+                    contentDescription = "MangaHost",
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0x00FFFFFF),
+                                    Color(0x66FFFFFF),
+                                    Color(0x00FFFFFF),
+                                ),
+                                start = Offset(-160f + 320f * shimmer.value, 0f),
+                                end = Offset(-40f + 320f * shimmer.value, 0f),
+                            ),
+                        ),
+                )
+            }
 
             // 原版：weight 40 的区（字标 top + 按钮 bottom）
             Column(
@@ -266,6 +295,8 @@ private fun StartupPage(onNext: () -> Unit) {
             ) {
                 Spacer(Modifier.height(20.dp))   // 原版 text_logo marginTop 20dp
                 // ④ 渐变字标：原版 320dp × 45.28dp
+                //    ★ 2026-12-20：用户「图标和那个标题是有渐变色动画的」→ 用相位驱动的
+                //      linearGradient（色标沿 x 轴循环扫过），不是静态三色。
                 Text(
                     text = "MangaHost",
                     style = TextStyle(
@@ -276,7 +307,11 @@ private fun StartupPage(onNext: () -> Unit) {
                                 Color(0xFFFFFFFF),
                                 Color(0xFFB7C7FF),
                                 Color(0xFFFFFFFF),
+                                Color(0xFFB7C7FF),
+                                Color(0xFFFFFFFF),
                             ),
+                            start = Offset(-320f + 640f * shimmer.value, 0f),
+                            end = Offset(320f + 640f * shimmer.value, 0f),
                         ),
                     ),
                     textAlign = TextAlign.Center,
@@ -410,6 +445,8 @@ private fun TermsPage(onAgree: () -> Unit) {
                     .padding(12.dp),
             )
             // CheckBox：13.8sp，marginTop 8.7dp，正文带倒计时
+            //   ★ 2026-12-20 用户：「勾选按钮应该是圆角 miuix 样式」→ 用 miuix 的 Checkbox
+            //     （圆角方框 + 勾选后填主题色，不是 Material 的方框）。
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -417,10 +454,10 @@ private fun TermsPage(onAgree: () -> Unit) {
                     .clickable { agreed = !agreed },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Checkbox(
-                    checked = agreed,
-                    onCheckedChange = { agreed = it },
-                    colors = CheckboxDefaults.colors(checkedColor = Color(0xFF3482FF)),
+                top.yukonga.miuix.kmp.basic.Checkbox(
+                    state = if (agreed) androidx.compose.ui.state.ToggleableState.On
+                            else androidx.compose.ui.state.ToggleableState.Off,
+                    onClick = { agreed = !agreed },
                 )
                 Text(
                     text = "我已阅读并同意用户协议与隐私政策" +
@@ -505,12 +542,16 @@ private fun CongratulationPage(onFinish: () -> Unit) {
     }
 
     Box(
+        // ★ 背景层要铺到状态栏（enableEdgeToEdge 下 statusBars 是透明的）。
+        //   上一版把 `.background(...)` 写在 `.padding(statusBars)` **之前** → 背景只从
+        //   状态栏下面才开始画，状态栏区是一条白带（用户：「顶部被任务栏挡住的部分是白色的」）。
+        //   现在：先 fillMaxSize + 背景（整屏），再把内容区下推给状态栏。
+        //   颜色用原版 `miuix_default_color_surface_low_light`，且跟随主题的 surface。
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF7F8FA))
-            .padding(WindowInsets.statusBars.asPaddingValues()),
+            .background(MiuixTheme.colorScheme.surface),
     ) {
-        // 原版 RenderViewLayout(0.2f, -16777216) → 光晕
+        // 原版 RenderViewLayout(0.2f, -16777216) → 光晕（画在整屏之上，含状态栏区）
         HyperCeilerStartupGlow(
             modifier = Modifier.fillMaxSize(),
             circleYOffset = 0.2f,
@@ -518,7 +559,9 @@ private fun CongratulationPage(onFinish: () -> Unit) {
         )
 
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(WindowInsets.statusBars.asPaddingValues()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // 原版：weight 18 的空间

@@ -150,21 +150,23 @@ private fun StartupGlowShaderImpl(
     var direction by remember { mutableFloatStateOf(1f) }
 
     LaunchedEffect(Unit) {
+        // ★ uTime 必须从 0 起步（上游 GlowController.resetTime(): mTime = 0.0f）。
+        //   此前这里写 `coerceIn(2f, 120f)` 且首帧跳过 → 第一下就被抬到 2.0，
+        //   shader 里 radius = uTime*0.9 - uMaskDelay 已是 1.5 → 整屏直接全亮，
+        //   开场「背景从中心展开」的 0→2s 遮罩段整段被跳过（用户：背景不展开）。
+        //   现在下界是 0：0→120 正向跑完，回落到 2 再翻方向（与上游 tickPingPong 一致）。
         var last = 0L
         while (true) {
             withFrameNanos { now ->
                 if (last != 0L) {
                     val delta = (now - last) * 1.0e-9f
                     var next = time + delta * direction
-                    // ping-pong，区间与上游一致（2..120）。
                     if (direction > 0f) {
                         if (next >= 120f) direction = -1f
                     } else {
                         if (next <= 2f) direction = 1f
                     }
-                    // 夹一次：跨阈值那一帧可能越界，让 uTime 停在边界上，
-                    // 与上游「先加再翻方向」的观感一致（上游也不回退这一帧）。
-                    next = next.coerceIn(2f, 120f)
+                    next = next.coerceIn(0f, 120f)
                     time = next
                 }
                 last = now
