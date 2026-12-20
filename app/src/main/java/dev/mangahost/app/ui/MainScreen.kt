@@ -87,7 +87,14 @@ fun HomePage(modifier: Modifier = Modifier) {
     val topInset = LocalTopBarInset.current
     val bottomLimit = LocalScrollBottomLimit.current
 
-    Column(modifier = modifier.fillMaxSize()) {
+    // 整页垂直滚动（用户要求「主页应该可以上下滑动」）：
+    // 根 Column 挂 verticalScroll，顶部 topInset 随内容滚出（内容可穿到模糊顶栏下方），
+    // 日志面板改为固定高度卡片，底部留底栏滚动限位。
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+    ) {
         // 顶栏高度（不含 BlurOverhang）：内容初始位置在顶栏下方
         Spacer(Modifier.height(topInset))
         Column(
@@ -104,9 +111,7 @@ fun HomePage(modifier: Modifier = Modifier) {
             }
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
                 Column(
-                    Modifier
-                        .padding(12.dp)
-                        .heightIn(max = 240.dp),
+                    Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     MiuixText(
@@ -115,7 +120,7 @@ fun HomePage(modifier: Modifier = Modifier) {
                         fontWeight = FontWeight.Medium,
                         color = MiuixTheme.colorScheme.onSurfaceContainer,
                     )
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Column {
                         for (r in Repositories.ALL) {
                             val isFetched = fetched.any { it.id == r.id }
                             val isSelected = AppSettings.selectedRepoId == r.id
@@ -318,14 +323,16 @@ fun HomePage(modifier: Modifier = Modifier) {
 
         Spacer(Modifier.height(12.dp))
         // ---- 日志（独立 composable：状态封闭，重组不波及上方卡片） ----
+        // ★ 固定高度：外层是 verticalScroll（高度无界），weight/fillMaxSize 会崩；
+        //   日志自身 LazyColumn 需有明确高度。
         LogPane(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .height(280.dp)
                 .padding(horizontal = 16.dp),
-            bottomLimit = bottomLimit,
+            bottomLimit = 0.dp,
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(bottomLimit + 12.dp))
     }
 }
 

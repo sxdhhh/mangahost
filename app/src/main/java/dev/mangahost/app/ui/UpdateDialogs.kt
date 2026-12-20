@@ -2,8 +2,11 @@ package dev.mangahost.app.ui
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import android.util.Base64
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -77,7 +80,7 @@ fun UpdateDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    // 0 = 未开始, 1 = 下载中, 2 = 下载完成待安装, 3 = 失败
+    // 0 = 未开始, 1 = 下载中, 2 = 下载完成待安装, 3 = 失败, 4 = 签名不一致需先卸载旧版
     var phase by remember { mutableIntStateOf(0) }
     var progress by remember { mutableStateOf(0f) }
     var mirror by remember { mutableStateOf(true) }
@@ -151,6 +154,16 @@ fun UpdateDialog(
                         text = if (installLaunched) "已打开系统安装器" else "下载完成，未检测到安装器",
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.primary,
+                    )
+                }
+                if (phase == 4) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "新版签名与已装旧版不一致（之前装过其它 / 调试签名），系统会报「应用未安装」。
+" +
+                            "请先卸载旧版（卸载会清除 App 数据），再重新安装新版。",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.error,
                     )
                 }
                 if (phase == 3) {
@@ -248,6 +261,27 @@ fun UpdateDialog(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                    4 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                // 跳到系统应用详情页（用户在那里点卸载）
+                                runCatching {
+                                    val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.parse("package:${context.packageName}")
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(i)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColorsPrimary(),
+                        ) { Text("去卸载旧版") }
+                        TextButton(
+                            text = "关闭",
+                            onClick = onDismiss,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { phase = 0 },
@@ -286,12 +320,19 @@ fun UpdateDialog(
         if (file != null) {
             progress = 1f
             downloadedFile = file
-            phase = 2
-            installLaunched = runCatching { installApk(context, file) }.getOrDefault(false)
-            AppLog.i(
-                "Update",
-                "调用系统安装器：${if (installLaunched) "成功" else "失败（保留点我重试）"}（${file.absolutePath}）",
-            )
+            // ★ 新旧签名是否一致：不一致系统安装器会报「应用未安装」，先提示卸载旧版
+            val sameSigner = withContext(Dispatchers.IO) { sameSigner(context, file) }
+            if (!sameSigner) {
+                phase = 4
+                AppLog.w("Update", "新版 APK 与已装版本签名不一致 → 提示先卸载旧版")
+            } else {
+                phase = 2
+                installLaunched = runCatching { installApk(context, file) }.getOrDefault(false)
+                AppLog.i(
+                    "Update",
+                    "调用系统安装器：${if (installLaunched) "成功" else "失败（保留点我重试）"}（${file.absolutePath}）",
+                )
+            }
         } else {
             phase = 3
         }
@@ -365,4 +406,52 @@ fun installApk(context: Context, file: File): Boolean {
     }
     context.startActivity(i)
     return true
+}
+
+/**
+ * 下载的 APK 与已装应用是否同一签名（证书集合 SHA-256 字节数组相等）。
+ *
+ * 签名不一致时系统安装器会报「应用未安装（与现有软件包冲突）」——
+ * 更新流程要先提示用户卸载旧版，不盲目拉起安装器。
+ *
+ * 取 `GET_SIGNING_CERTIFICATES`（API 28+，本应用 minSdk=28）；拿不到一律当作「一致」
+ * 不拦截（宁可让系统安装器自己报错，也不要误拦能正常升级的包）。
+ */
+private fun sameSigner(context: Context, apk: File): Boolean {
+    return runCatching {
+        val pm = context.packageManager
+        // 已装版本的签名
+        val installed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        }
+        // 待装 APK 的签名
+        val archive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(
+                apk.absolutePath,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(apk.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+        } ?: return@runCatching true
+        fun sigs(pi: android.content.pm.PackageInfo): Set<String> {
+            val si = pi.signingInfo ?: return emptySet()
+            val arr = if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            return arr.orEmpty().map {
+                Base64.encodeToString(
+                    java.security.MessageDigest.getInstance("SHA-256").digest(it.toByteArray()),
+                    Base64.NO_WRAP,
+                )
+            }.toSet()
+        }
+        val a = sigs(installed)
+        val b = sigs(archive)
+        if (a.isEmpty() || b.isEmpty()) true else a == b
+    }.getOrDefault(true)
 }

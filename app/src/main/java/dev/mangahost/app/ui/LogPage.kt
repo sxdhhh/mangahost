@@ -74,32 +74,35 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  */
 @Composable
 fun LogPage(onBack: () -> Unit) {
-    val topInset = LocalTopBarInset.current
-    val bottomLimit = LocalScrollBottomLimit.current
-    val categories = AppLog.Category.entries
-    var categoryIndex by remember { mutableIntStateOf(0) }
-    var all by remember { mutableStateOf(AppLog.snapshot()) }
-    val category = categories[categoryIndex]
-    val entries = remember(all, categoryIndex) { all.filter { it.category == category } }
-
-    // 新日志进来：600ms 轮询（与主页日志区一致，AppLog 没有 Flow）
-    LaunchedEffect(Unit) {
-        while (true) {
-            val fresh = AppLog.snapshot()
-            if (fresh.size != all.size || fresh.lastOrNull()?.id != all.lastOrNull()?.id) {
-                all = fresh
-            }
-            delay(600)
-        }
-    }
-
-    val listState = rememberLazyListState()
-    val revealed = AutoFollowScrollLazy(lazyState = listState, itemCount = entries.size)
-    val shown = remember(entries, revealed) {
-        if (revealed >= entries.size) entries else entries.take(revealed)
-    }
-
     AppScaffold(title = "日志", onBack = onBack) { _ ->
+        // ★ LocalTopBarInset / LocalScrollBottomLimit 必须在 AppScaffold 的 content
+        //   lambda 里读：在调用 AppScaffold 之前读拿到的是外层默认值 0.dp
+        //   （截图症状：顶部「分类」被渐变顶栏盖住）。AppearancePage 同款写法。
+        val topInset = LocalTopBarInset.current
+        val bottomLimit = LocalScrollBottomLimit.current
+        val categories = AppLog.Category.entries
+        var categoryIndex by remember { mutableIntStateOf(0) }
+        var all by remember { mutableStateOf(AppLog.snapshot()) }
+        val category = categories[categoryIndex]
+        val entries = remember(all, categoryIndex) { all.filter { it.category == category } }
+
+        // 新日志进来：600ms 轮询（与主页日志区一致，AppLog 没有 Flow）
+        LaunchedEffect(Unit) {
+            while (true) {
+                val fresh = AppLog.snapshot()
+                if (fresh.size != all.size || fresh.lastOrNull()?.id != all.lastOrNull()?.id) {
+                    all = fresh
+                }
+                delay(600)
+            }
+        }
+
+        val listState = rememberLazyListState()
+        val revealed = AutoFollowScrollLazy(lazyState = listState, itemCount = entries.size)
+        val shown = remember(entries, revealed) {
+            if (revealed >= entries.size) entries else entries.take(revealed)
+        }
+
         Box(Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),

@@ -50,8 +50,8 @@ enum class MainTab(val title: String) {
     SETTINGS("设置"),
 }
 
-/** 底栏本体实高（FloatingBottomBar 内部 56.dp；用户要求「底部 tab 栏条小点」）。 */
-private val BottomBarHeight: Dp = 56.dp
+/** 底栏本体实高（FloatingBottomBar 内部 64.dp；2026-12-20 用户要求「悬浮 tab 栏调大点」56→64）。 */
+private val BottomBarHeight: Dp = 64.dp
 /** 底栏自身外边距（PraxisBottomBar 内部 bottom padding 12.dp）。 */
 private val BottomBarBreath: Dp = 12.dp
 /** 底栏再上抬一点（用户要求「向上移动一点」：8dp → 16dp）。 */
