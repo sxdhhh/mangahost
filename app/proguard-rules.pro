@@ -37,3 +37,12 @@
     public static int d(...);
     public static int v(...);
 }
+
+# fan.miuix（HyperCeiler 原版 provision/common 依赖的 AAR）：引用 MIUI / AOSP 平台内部类，
+# 这些类在编译期 SDK 里不存在（仅存在于设备 bootclasspath），R8 全量 minify 会报 Missing class。
+-dontwarn fan.**
+-dontwarn miui.util.HapticFeedbackUtil
+-dontwarn com.android.internal.view.menu.MenuBuilder
+-dontwarn com.android.internal.**
+-keep class fan.** { *; }
+-keep class com.sevtinge.hyperceiler.common.** { *; }
