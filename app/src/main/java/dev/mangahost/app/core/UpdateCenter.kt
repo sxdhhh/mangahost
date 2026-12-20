@@ -218,50 +218,64 @@ object UpdateCenter {
         return runCatching {
             val arr = JSONArray(json)
             if (arr.length() == 0) return null
-            val o = arr.getJSONObject(0)
-            val tag = o.optString("tag_name", "")
-            val assets = o.optJSONArray("assets")
-            var apkUrl: String? = null
-            var apkSize = 0L
-            var rpkUrl: String? = null
-            var rpkSize = 0L
-            var rpkSha256: String? = null
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val a = assets.getJSONObject(i)
-                    val nm = a.optString("name", "")
-                    if (nm.endsWith(".apk")) {
-                        apkUrl = a.optString("browser_download_url", null)
-                        apkSize = a.optLong("size", 0)
-                        break
-                    }
-                }
-                for (i in 0 until assets.length()) {
-                    val a = assets.getJSONObject(i)
-                    val nm = a.optString("name", "")
-                    if (nm.endsWith(".rpk")) {
-                        rpkUrl = a.optString("browser_download_url", null)
-                        rpkSize = a.optLong("size", 0)
-                        // GitHub release asset 的 digest 形如 `sha256:<hex>`；旧资产可能没有（null）。
-                        rpkSha256 = a.optString("digest", "").removePrefix("sha256:").ifEmpty { null }
-                        break
-                    }
+            // 遍历整个列表（含 prerelease，跳过 draft），按版本号选最大的一个。
+            // GitHub API 按 created_at 排序，预发布/补发顺序不一定等于版本顺序。
+            var best: ReleaseInfo? = null
+            var bestRank = -1
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (o.optBoolean("draft", false)) continue
+                val info = parseReleaseObject(o) ?: continue
+                val rank = versionRank(info.tagName)
+                if (rank > bestRank) { bestRank = rank; best = info }
+            }
+            best
+        }.getOrNull()
+    }
+
+    /** 版本排序权重：N 系列 > 旧 vN 系列；N 系列内按 n 大小，旧系列按 parseVersionCode。 */
+    private fun versionRank(tag: String): Int {
+        val n = nSeriesOf(tag)
+        return if (n != null) 1_000_000 + n else parseVersionCode(tag)
+    }
+
+    private fun parseReleaseObject(o: JSONObject): ReleaseInfo? {
+        val tag = o.optString("tag_name", "")
+        if (tag.isBlank()) return null
+        val assets = o.optJSONArray("assets")
+        var apkUrl: String? = null
+        var apkSize = 0L
+        var rpkUrl: String? = null
+        var rpkSize = 0L
+        var rpkSha256: String? = null
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val a = assets.getJSONObject(i)
+                val nm = a.optString("name", "")
+                if (nm.endsWith(".apk") && apkUrl == null) {
+                    apkUrl = a.optString("browser_download_url", null)
+                    apkSize = a.optLong("size", 0)
+                } else if (nm.endsWith(".rpk") && rpkUrl == null) {
+                    rpkUrl = a.optString("browser_download_url", null)
+                    rpkSize = a.optLong("size", 0)
+                    // GitHub release asset 的 digest 形如 `sha256:<hex>`；旧资产可能没有。
+                    rpkSha256 = a.optString("digest", "").removePrefix("sha256:").ifEmpty { null }
                 }
             }
-            ReleaseInfo(
-                tagName = tag,
-                name = o.optString("name", tag),
-                body = o.optString("body", ""),
-                htmlUrl = o.optString("html_url", ""),
-                apkUrl = apkUrl,
-                apkSize = apkSize,
-                versionCode = parseVersionCode(tag),
-                isPrerelease = o.optBoolean("prerelease", false),
-                rpkUrl = rpkUrl,
-                rpkSize = rpkSize,
-                rpkSha256 = rpkSha256,
-            )
-        }.getOrNull()
+        }
+        return ReleaseInfo(
+            tagName = tag,
+            name = o.optString("name", tag),
+            body = o.optString("body", ""),
+            htmlUrl = o.optString("html_url", ""),
+            apkUrl = apkUrl,
+            apkSize = apkSize,
+            versionCode = parseVersionCode(tag),
+            isPrerelease = o.optBoolean("prerelease", false),
+            rpkUrl = rpkUrl,
+            rpkSize = rpkSize,
+            rpkSha256 = rpkSha256,
+        )
     }
 
     /** v16 → 16；v3.141.12 → 3（取第一个数字段用于比较）。 */

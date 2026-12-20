@@ -2,8 +2,6 @@ package com.sevtinge.hyperceiler.provision.renderengine;
 
 import android.content.Context;
 import android.content.res.Resources;
-import android.graphics.RenderEffect;
-import android.graphics.RuntimeShader;
 import android.util.Log;
 
 import com.sevtinge.hyperceiler.provision.R;
@@ -59,12 +57,12 @@ public class GlowPainter {
     float uStripeStrengthY = 0.0f;
     float uStripeUVDistort = 0.0f;
 
-    RuntimeShader mShader;
+    GlowShader mShader;
 
     public GlowPainter(Context context) {
         String strLoadShader = loadShader(context.getResources(), R.raw.glow);
         strLoadShader.getClass();
-        mShader = new RuntimeShader(strLoadShader);
+        mShader = GlowShader.create(strLoadShader);
         mShader.setFloatUniform("uScale2", uScale2);
         mShader.setFloatUniform("uSpeed2", uSpeed2);
         mShader.setFloatUniform("uColorInMin", uColorInMin);
@@ -108,8 +106,8 @@ public class GlowPainter {
         mShader.setFloatUniform("uStripeUVDistort", uStripeUVDistort);
     }
 
-    public RenderEffect getRenderEffect() {
-        return RenderEffect.createShaderEffect(mShader);
+    public Object getRenderEffect() {
+        return mShader.createRenderEffect();
     }
 
     public void setAnimTime(float value) {

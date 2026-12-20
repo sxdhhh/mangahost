@@ -20,6 +20,12 @@ public class GlowController implements Runnable {
 
     public void start(boolean z) {
         if (mGlowPainter == null) {
+            // 低版本（API < 31）没有 RenderEffect，循环跑起来也只是
+            // 每帧算 shader 再丢弃 —— 直接走静态渐变，省掉无意义的 60fps 空转。
+            if (RenderCompat.HAS_EFFECT == false) {
+                RenderCompat.applyGlowFallback(mTarget, 0.1f);
+                return;
+            }
             mGlowPainter = new GlowPainter(mTarget.getContext());
             mGlowPainter.needAdmission(z);
             mLastGlobalTime = System.nanoTime();
@@ -34,7 +40,7 @@ public class GlowController implements Runnable {
             tickPingPong();
             mGlowPainter.setAnimTime(mTime);
             mGlowPainter.setResolution(mTarget.getWidth(), mTarget.getHeight());
-            mTarget.setRenderEffect(mGlowPainter.getRenderEffect());
+            RenderCompat.setRenderEffect(mTarget, mGlowPainter.getRenderEffect());
             mTarget.postDelayed(this, 16L);
         }
     }
@@ -87,8 +93,8 @@ public class GlowController implements Runnable {
         if (mGlowPainter != null) {
             mTarget.removeCallbacks(this);
             mGlowPainter = null;
-            mTarget.setRenderEffect(null);
+            RenderCompat.setRenderEffect(mTarget, null);
         }
     }
 
-}
+            }

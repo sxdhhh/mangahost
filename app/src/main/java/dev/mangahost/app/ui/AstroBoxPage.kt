@@ -21,7 +21,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -34,6 +36,7 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -65,6 +68,8 @@ fun AstroBoxPage(onBack: () -> Unit) {
     var rpkDownloading by remember { mutableStateOf(false) }
     var rpkProgress by remember { mutableStateOf(0f) }
     var rpkStatus by remember { mutableStateOf("") }
+    // 镜像下载：默认开；关掉就走 GitHub 官方（官方不通时可开镜像）
+    var rpkMirror by remember { mutableStateOf(true) }
 
     // 选 RPK 文件 → 复制到 App 私有 cache（需要真实路径才能 multipart 上传）
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -190,7 +195,7 @@ fun AstroBoxPage(onBack: () -> Unit) {
                                             UpdateCenter.downloadRpk(
                                                 ctx = context,
                                                 release = release,
-                                                mirror = true,
+                                                mirror = rpkMirror,
                                                 onProgress = { done, total ->
                                                     val denom = if (total > 0) total else release.rpkSize
                                                     if (denom > 0) {
@@ -214,6 +219,20 @@ fun AstroBoxPage(onBack: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = !rpkDownloading,
                             ) { MiuixText(if (rpkDownloading) "正在拉取 RPK…" else "从 Release 拉取最新 RPK", fontSize = 14.sp) }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    state = if (rpkMirror) ToggleableState.On else ToggleableState.Off,
+                                    onClick = { rpkMirror = !rpkMirror },
+                                )
+                                MiuixText(
+                                    text = if (rpkMirror) "镜像下载（ghproxy.net / gh-proxy.com 优先）"
+                                    else "官方下载（github.com）",
+                                    fontSize = 13.sp,
+                                )
+                            }
                             if (rpkDownloading) {
                                 LinearProgressIndicator(
                                     progress = rpkProgress,

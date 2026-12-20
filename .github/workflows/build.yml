@@ -4,11 +4,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      publish_release:
-        description: '发布预发布 Release（默认只上传 artifact）'
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -151,25 +146,40 @@ jobs:
           name: mangahost-rpk
           path: rpk
 
-      # 预发布：默认只上传 artifact、不发 Release。
-      # 需要发 Release 时在 Actions 页手动 workflow_dispatch 勾选 publish_release。
-      - name: Create Release (prerelease)
-        if: >-
-          github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
-          inputs.publish_release == true
+      # 每次 push / 手动 dispatch 都直接发布 Release（用户要求「以后都直接发 release 包了」）。
+      # - version.properties 的 versionName 未发布过 → 正式 Release（prerelease=false，tag=N1/N2…）
+      # - 已发布过 → 本次构建为预发布（prerelease=true，tag=N1-pre.<run_number>），带「[预发布]」标签
+      - name: Create or update Release
+        id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.ver.outputs.name }}
+        run: |
+          set -e
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: token $GH_TOKEN"             "${{ github.api_url }}/repos/${{ github.repository }}/releases/tags/$VERSION_NAME")
+          if [ "$code" = "200" ]; then
+            tag="${VERSION_NAME}-pre.${{ github.run_number }}"
+            echo "is_pre=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_pre=false" >> "$GITHUB_OUTPUT"
+            echo "tag=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.name }}
-          name: MangaHost ${{ steps.ver.outputs.name }}
+          tag_name: ${{ steps.rel.outputs.tag }}
+          name: ${{ steps.rel.outputs.is_pre == 'true' && format('[预发布] MangaHost {0}', steps.ver.outputs.name) || format('MangaHost {0}', steps.ver.outputs.name) }}
           files: |
             app/build/outputs/apk/release/*.apk
             rpk/moe.yzf.comic.rpk
             rpk/moe.yzf.comic.rpk.sha256
           generate_release_notes: true
-          prerelease: true
+          prerelease: ${{ steps.rel.outputs.is_pre == 'true' }}
           body: |
             MangaHost ${{ steps.ver.outputs.name }}（自动构建于 ${{ github.sha }}）
-            > **⚠️ 预发布版本**：此版本可能含有很多 bug 并不稳定，仅供测试，不建议日常使用。
+            ${{ steps.rel.outputs.is_pre == 'true' && '> **[预发布]** 此版本可能含有很多 bug，并不稳定，仅供测试，不建议日常使用。' || '' }}
             ## 更新内容
             ${{ github.event.head_commit.message }}
             ## 本次产物

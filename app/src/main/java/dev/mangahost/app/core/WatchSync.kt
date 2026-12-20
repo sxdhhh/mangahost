@@ -254,7 +254,9 @@ object WatchSync {
                     val key = keys.next()
                     val raw = obj.optJSONObject(key) ?: continue
                     val name = raw.optString("name", key)
-                    val apiUrl = rewriteLoopback(raw.optString("apiUrl", ""))
+                    // 保留 /config 原始 apiUrl（如 http://127.0.0.1:8890）。
+                    // 是否改写为 LAN 地址在发送时按手表网桥状态决定（见 sendSelectedSources）。
+                    val apiUrl = raw.optString("apiUrl", "")
                     val detail = raw.optString("detailPath", "")
                     val photo = raw.optString("photoPath", "")
                     val search = raw.optString("searchPath", "")
@@ -280,11 +282,19 @@ object WatchSync {
     }
 
     /**
-     * 手表的 `127.0.0.1` 是手表自己，不是手机。`/config` 里的 apiUrl 若指向回环
-     * （本机服务就是 `http://127.0.0.1:<port>`），改写成手机局域网地址（Ready.lanUrl），
-     * 这样手表直连模式才可达；没有 LAN 地址时保留原样并标记（看门狗输出提示）。
+     * 发给手表时该用哪个 apiUrl。
+     *
+     * - 手表网桥已开（preferBridge=true）：手表请求经 tag:fetch 转给手机，由手机代发 HTTP；
+     *   127.0.0.1 就是手机本机服务，必须原样保留（此前把回环改成手机 LAN 地址，导致 JM 等源连不上）。
+     * - 手表直连（preferBridge=false）：手表自己的 127.0.0.1 是手表自己，才需要把回环改写成手机 LAN 地址。
      */
-    private fun rewriteLoopback(apiUrl: String): String {
+    private fun apiUrlForWatch(apiUrl: String, preferBridge: Boolean): String {
+        if (preferBridge) return apiUrl
+        return lanRewrite(apiUrl)
+    }
+
+    /** 仅直连模式用：loopback → 手机 LAN 地址。 */
+    private fun lanRewrite(apiUrl: String): String {
         val u = runCatching { java.net.URL(apiUrl) }.getOrNull() ?: return apiUrl
         val host = u.host.lowercase()
         if (host != "127.0.0.1" && host != "localhost" && host != "0.0.0.0" && host != "::1") return apiUrl
@@ -292,7 +302,6 @@ object WatchSync {
         val lan = ready.lanUrl ?: return apiUrl
         val lanHost = runCatching { java.net.URL(lan).host }.getOrNull() ?: return apiUrl
         if (lanHost.isEmpty() || lanHost == host) return apiUrl
-        catalogRewritten = true
         val portPart = if (u.port > 0) ":${u.port}" else ""
         return "${u.protocol}://$lanHost$portPart${u.path}"
     }
@@ -312,11 +321,15 @@ object WatchSync {
             syncStatus = "尚未握手（先点「连接手环 / 握手」）"
             return
         }
+        val preferBridge = watchPreferBridge == true
+        var rewritten = false
         val configs = JSONArray()
         for (e in chosen) {
+            val useUrl = apiUrlForWatch(e.apiUrl, preferBridge)
+            if (useUrl != e.apiUrl) rewritten = true
             val cfg = JSONObject().apply {
                 put("name", e.name)
-                put("apiUrl", e.apiUrl)
+                put("apiUrl", useUrl)
                 put("detailPath", e.detailPath)
                 put("photoPath", e.photoPath)
                 put("searchPath", e.searchPath)
@@ -324,6 +337,7 @@ object WatchSync {
             }
             configs.put(JSONObject().apply { put(e.key, cfg) })
         }
+        catalogRewritten = rewritten
         val msg = JSONObject().apply {
             put("type", "source_config")
             put("configs", configs)

@@ -230,7 +230,8 @@ private fun SyncSection(context: android.content.Context) {
         }
         Panel {
             Body(WatchSync.catalogMessage, 14)
-            if (WatchSync.catalogRewritten) Hint("apiUrl 已从回环（127.0.0.1）改写为手机局域网地址，供手表直连")
+            if (WatchSync.catalogRewritten) Hint("直连模式：apiUrl 已从回环（127.0.0.1）改写为手机局域网地址")
+            Hint("手表网桥已开时 apiUrl 原样保留（127.0.0.1 即手机本机服务）；直连时才改写为 LAN 地址")
             if (WatchSync.syncStatus.isNotEmpty()) Hint(WatchSync.syncStatus)
         }
         if (WatchSync.catalog.isNotEmpty()) {
