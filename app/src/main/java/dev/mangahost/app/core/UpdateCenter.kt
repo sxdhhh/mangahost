@@ -25,7 +25,7 @@ import java.net.URL
  *   2. `https://gh-proxy.com/https://raw.githubusercontent.com/...`
  *   3. `https://raw.githubusercontent.com/...`（官方兜底）
  * Release 列表：
- *   1. `https://api.github.com/repos/.../releases?per_page=3`（API 只认官方 host；
+ *   1. `https://api.github.com/repos/.../releases?per_page=30`（API 只认官方 host；
  *      镜像对其转发不稳定，仍作为第一档，失败再试镜像）
  *   2. `https://ghproxy.net/https://api.github.com/...`
  *   3. `https://gh-proxy.com/https://api.github.com/...`
@@ -97,7 +97,7 @@ object UpdateCenter {
     /** 缓存：上次拉到的公告 JSON。 */
     private const val K_CACHE_ANNOUNCE = "cache_announce"
     /** 缓存：上次拉到的 release JSON。 */
-    private const val K_CACHE_RELEASE = "cache_release"
+    private const val K_CACHE_RELEASE = "cache_release_v2"
 
     /** 拉取结果（UI 消费）。 */
     sealed interface Result {
@@ -127,8 +127,8 @@ object UpdateCenter {
             add("$RAW_BASE/$ANNOUNCEMENT_PATH")
         })
         val releaseRaw = fetchFirst(buildList {
-            add("$API_BASE/releases?per_page=3")
-            MIRRORS.forEach { add(it + "$API_BASE/releases?per_page=3") }
+            add("$API_BASE/releases?per_page=30")
+            MIRRORS.forEach { add(it + "$API_BASE/releases?per_page=30") }
         })
 
         if (announceRaw == null && releaseRaw == null) {
@@ -149,34 +149,38 @@ object UpdateCenter {
     private fun buildResult(announceJson: String?, releaseJson: String?): Result {
         val announcement = parseAnnouncement(announceJson)
         val release = parseLatestRelease(releaseJson)
-        val updateAvailable = release != null && isNewerRelease(release.tagName, currentVersionName)
+        val updateAvailable = release != null && isNewerThanCurrent(release)
         return Result.Available(announcement, release, updateAvailable)
     }
 
-    /**
-     * 版本比较（2026-12-20 起版本代号体系：N1 / N2 / N3…）。
-     *
-     * 规则：
-     *  - release tag 是 `N<数字>`：
-     *      - 当前也是 `N<数字>` → 比数字大小（N2 > N1）；
-     *      - 当前是旧 `v<数字>`（上一代）→ 任何 N 系列都算升级（N 是「下一代第一版」）。
-     *  - release tag 是旧 `v<数字>` → 沿用旧逻辑（parseVersionCode > 当前 versionCode）。
-     */
-    private fun isNewerRelease(releaseTag: String, currentName: String): Boolean {
-        val relN = nSeriesOf(releaseTag)
-        if (relN != null) {
-            val curN = nSeriesOf(currentName)
-            if (curN != null) return relN > curN
-            // 当前是上一代（vN 体系）→ N 系列算升级
-            return true
-        }
-        return parseVersionCode(releaseTag) > currentVersionCode
+    /** `N1` / `n12` / `N1-pre.64` → 1 / 12 / 1；非 N 系列返回 null。 */
+    private fun nSeriesOf(text: String): Int? {
+        val m = Regex("^[Nn](\\d+)(?:$|[-_.])").find(text.trim()) ?: return null
+        return m.groupValues.getOrNull(1)?.toIntOrNull()
     }
 
-    /** `N1` / `n12` → 1 / 12；非 N 系列返回 null。 */
-    private fun nSeriesOf(text: String): Int? {
-        val m = Regex("^[Nn](\\d+)$").find(text.trim()) ?: return null
-        return m.groupValues.getOrNull(1)?.toIntOrNull()
+    /** 是否预发布 tag（N1-pre.64 之类）。 */
+    private fun isPrereleaseTag(tag: String): Boolean =
+        tag.contains("-pre.") || tag.contains("-pre") || tag.contains("-preview") ||
+            tag.contains("-beta") || tag.contains("-rc")
+
+    /**
+     * 该 release 是否比当前版本新（含预发布）。
+     *  - 高 n → 新；低 n → 旧；
+     *  - 同 n：当前就是同一 tag（如 N1-pre.64 已装）→ 不推；否则预发布 tag 视为新（N1 → N1-pre.64 可推）；
+     *  - 非 N 系列：沿用 parseVersionCode > currentVersionCode。
+     */
+    private fun isNewerThanCurrent(release: ReleaseInfo): Boolean {
+        val tag = release.tagName
+        val relN = nSeriesOf(tag)
+        if (relN != null) {
+            val curN = nSeriesOf(currentVersionName)
+            if (curN == null) return true
+            if (relN > curN) return true
+            if (relN < curN) return false
+            return tag != currentVersionName && isPrereleaseTag(tag)
+        }
+        return parseVersionCode(tag) > currentVersionCode
     }
 
     /** 公告是否该弹（版本变了或没静音过）。 */
