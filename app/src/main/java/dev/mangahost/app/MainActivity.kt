@@ -80,8 +80,12 @@ class MainActivity : ComponentActivity() {
                         AnimatedContent(
                             targetState = onboardingDone,
                             transitionSpec = {
-                                (fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 24 })
-                                    togetherWith fadeOut(tween(220))
+                                // ★ Kotlin 中缀调用不能跨行：上一版把 togetherWith 换行后，
+                                //   编译器把右半行当独立表达式 → Unresolved reference。
+                                //   必须写成一行。
+                                val enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 24 }
+                                val exit = fadeOut(tween(220))
+                                enter togetherWith exit
                             },
                             label = "onboarding->main",
                         ) { done ->
