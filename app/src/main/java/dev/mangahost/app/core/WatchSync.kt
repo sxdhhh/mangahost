@@ -484,7 +484,7 @@ object WatchSync {
                 }
             }
             if (method != "GET" && method != "HEAD" && body.isNotEmpty()) {
-                doOutput = true
+                conn.doOutput = true
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             }
             val status = conn.responseCode
