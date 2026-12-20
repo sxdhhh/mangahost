@@ -31,6 +31,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     onOpenAbout: () -> Unit = {},
     onOpenAppearance: () -> Unit = {},
+    onOpenAstroBox: () -> Unit = {},
 ) {
     val topInset = LocalTopBarInset.current
     val bottomLimit = LocalScrollBottomLimit.current
@@ -54,6 +55,17 @@ fun SettingsScreen(
                     title = "外观",
                     summary = "主题、取色与调色板",
                     onClick = onOpenAppearance,
+                )
+            }
+        }
+        // ── 同步 ──────────────────────────────────────────────
+        item { SmallTitle("同步") }
+        item {
+            Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                ArrowPreference(
+                    title = "连接 AstroBox",
+                    summary = "本地 API 配对、设备查看与安装自签 RPK",
+                    onClick = onOpenAstroBox,
                 )
             }
         }

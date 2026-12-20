@@ -81,8 +81,18 @@ object WatchSync {
         private set
     var syncStatus: String by mutableStateOf("")
         private set
+    /** 删除请求进度（UI 显示；对话框取消时可回写「已取消」）。 */
+    var deleteStatus: String by mutableStateOf("")
+        internal set
     var busy: Boolean by mutableStateOf(false)
         private set
+
+    /** 正在等待回执的删除请求（requestId -> 状态字符串）。 */
+    private val pendingDeletes = HashMap<String, String>()
+    private val deleteLock = Any()
+    private var deleteSeq = 0
+    /** 删除回执的等待超时（每 1s 查一次，最多 20 次）。 */
+    private val deleteTimers = HashMap<String, java.util.concurrent.ScheduledFuture<*>>()
 
     private const val MAX_CHUNK = 32768
     private const val ACK_WINDOW = 4
@@ -328,6 +338,117 @@ object WatchSync {
         log("已发 request_data")
     }
 
+    // ───────────────────────── 删除（DATA_DELETE_PROTOCOL.md）─────────────────────────
+
+    /** 新鲜的 requestId（字母数字下划线连字符，≤128）。 */
+    private fun nextRequestId(): String {
+        val n = ++deleteSeq
+        return "del_${System.currentTimeMillis()}_$n"
+    }
+
+    /** 删除设备上的一本漫画。 */
+    fun deleteComic(comicId: String, name: String) {
+        if (handshake != Handshake.READY) {
+            deleteStatus = "尚未握手（先点「连接手环 / 握手」）"
+            return
+        }
+        sendDelete(kind = "comic", comicId = comicId, sourceKey = null, name = name)
+    }
+
+    /** 删除设备上的一个漫画源。 */
+    fun deleteSource(sourceKey: String) {
+        if (handshake != Handshake.READY) {
+            deleteStatus = "尚未握手（先点「连接手环 / 握手」）"
+            return
+        }
+        sendDelete(kind = "source", comicId = null, sourceKey = sourceKey, name = sourceKey)
+    }
+
+    private fun sendDelete(kind: String, comicId: String?, sourceKey: String?, name: String) {
+        val rid = nextRequestId()
+        val msg = JSONObject().apply {
+            put("type", "delete_item")
+            put("protocol", 1)
+            put("session", session)
+            put("requestId", rid)
+            put("kind", kind)
+            if (comicId != null) put("comicId", comicId)
+            if (sourceKey != null) put("sourceKey", sourceKey)
+            put("name", name)
+        }.toString()
+        synchronized(deleteLock) { pendingDeletes[rid] = "sending" }
+        deleteStatus = "正在发送删除请求（$kind：$name）…"
+        log("delete_item -> $rid ($kind $name)")
+        WearableBridge.send(msg) { ok, detail ->
+            if (!ok) {
+                synchronized(deleteLock) { pendingDeletes.remove(rid) }
+                deleteStatus = "删除请求发送失败：$detail"
+                log("delete_item 发送失败：$detail")
+                return@send
+            }
+            synchronized(deleteLock) { pendingDeletes[rid] = "sent" }
+            deleteStatus = "已发送删除请求，等待设备回执…"
+            // 20 秒内没收到结果就返查 requestId（DELETE协议）
+            val exec = scheduler ?: Executors.newSingleThreadScheduledExecutor().also { scheduler = it }
+            var tries = 0
+            val fut = exec.scheduleAtFixedRate({
+                val still = synchronized(deleteLock) { pendingDeletes.containsKey(rid) }
+                if (!still) return@scheduleAtFixedRate
+                tries++
+                if (tries > 20) {
+                    synchronized(deleteLock) { pendingDeletes.remove(rid) }
+                    deleteStatus = "删除结果超时，请重新读取书架核实"
+                    log("delete_status 超时：$rid")
+                    return@scheduleAtFixedRate
+                }
+                queryDelete(rid, kind, comicId, sourceKey)
+            }, 1, 1, TimeUnit.SECONDS)
+            synchronized(deleteLock) { deleteTimers[rid] = fut }
+        }
+    }
+
+    private fun queryDelete(requestId: String, kind: String, comicId: String?, sourceKey: String?) {
+        val q = JSONObject().apply {
+            put("type", "delete_status")
+            put("protocol", 1)
+            put("session", session)
+            put("requestSession", session)
+            put("requestId", requestId)
+            put("kind", kind)
+            if (comicId != null) put("comicId", comicId)
+            if (sourceKey != null) put("sourceKey", sourceKey)
+        }.toString()
+        WearableBridge.send(q)
+    }
+
+    private fun onDeleteResult(obj: JSONObject) {
+        val rid = obj.optString("requestId", "")
+        val status = obj.optString("status", "")
+        val kind = obj.optString("kind", "")
+        val message = obj.optString("message", "")
+        val comicId = obj.optString("comicId", "")
+        val sourceKey = obj.optString("sourceKey", "")
+        if (rid.isEmpty()) return
+        val done = status == "success" || status == "failed" || status == "partial" || status == "unknown"
+        if (!done) return
+        synchronized(deleteLock) {
+            pendingDeletes.remove(rid)
+            deleteTimers.remove(rid)?.cancel(false)
+        }
+        val label = if (kind == "comic") comicId else sourceKey
+        if (status == "success") {
+            main.post {
+                if (kind == "comic") deviceComics = deviceComics.filterNot { it.id == comicId }
+                else deviceSources = deviceSources.filterNot { it.key == sourceKey }
+            }
+            deleteStatus = "已删除：$label" + (if (message.isNotEmpty()) "（$message）" else "")
+            log("delete_result success: $kind $label")
+        } else {
+            deleteStatus = "删除$status：$label" + (if (message.isNotEmpty()) "（$message）" else "")
+            log("delete_result $status: $kind $label $message")
+        }
+    }
+
     // ───────────────────────── 收消息 ─────────────────────────
 
     private fun onMessage(text: String) {
@@ -348,6 +469,8 @@ object WatchSync {
             "app_data_done" -> onAppDataDone()
             "cover_data_chunk" -> onCoverChunk(obj)
             "cover_done" -> onCoverDone()
+            "delete_result" -> onDeleteResult(obj)
+            "delete_status" -> onDeleteResult(obj)
             else -> log("未知 type：${obj.optString("type")}")
         }
     }

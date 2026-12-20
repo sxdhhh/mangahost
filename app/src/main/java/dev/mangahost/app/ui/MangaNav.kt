@@ -26,6 +26,9 @@ sealed interface MangaRoute : NavKey {
     /** 外观设置页（Praxis AppearanceScreen 复刻）。 */
     @Serializable
     data object Appearance : MangaRoute
+    /** 连接 AstroBox / 安装自签 RPK。 */
+    @Serializable
+    data object AstroBox : MangaRoute
 }
 
 /**

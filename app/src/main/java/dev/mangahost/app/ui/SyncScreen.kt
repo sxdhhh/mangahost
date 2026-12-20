@@ -1,5 +1,13 @@
 package dev.mangahost.app.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -66,10 +74,28 @@ fun SyncScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
             )
         }
-        when (tab) {
-            0 -> uploadTab()
-            1 -> dataTab()
-            else -> syncTab(context)
+        // 分段切换动画（淡入 + 横向微移，有始有终）：AnimatedContent 包住三个子页。
+        item {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    val enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { if (forward) it / 8 else -it / 8 }
+                    val exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                        slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { if (forward) -it / 10 else it / 10 }
+                    enter togetherWith exit
+                },
+                label = "syncTab",
+            ) { page ->
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    when (page) {
+                        0 -> UploadSection()
+                        1 -> DataSection()
+                        else -> SyncSection(context)
+                    }
+                }
+            }
         }
         item { LogCard() }
     }
@@ -177,163 +203,128 @@ private fun Body(text: String, size: Int = 14) {
 }
 
 // ── 漫画源配置（插件 build_sync_ui）─────────────────────────────
-private fun androidx.compose.foundation.lazy.LazyListScope.syncTab(context: android.content.Context) {
-    item {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionHeader("漫画源同步", "读取完整配置，选择源并分别设置 Cookie，再发送到设备。")
-            Panel {
-                Body("漫画源 API 地址")
-                var api by remember { mutableStateOf("") }
-                TextField(
-                    value = api,
-                    onValueChange = { api = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = "https://你的漫画源地址",
-                )
-                Hint("输入完整地址后点击「读取 / 刷新配置」获取 /config；同步复用本次配置。支持域名、IP、localhost、端口及路径前缀，裸地址默认 HTTPS。")
-                Button(
-                    onClick = { WatchSync.loadCatalog(api) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { MiuixText("读取 / 刷新配置", fontSize = 13.sp) }
-            }
-            Panel {
-                Body(WatchSync.catalogMessage, 14)
-                if (WatchSync.syncStatus.isNotEmpty()) Hint(WatchSync.syncStatus)
-            }
-            if (WatchSync.catalog.isNotEmpty()) {
-                val valid = WatchSync.catalog.filter { it.valid }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = {
-                            // 全选有效源：逐个 toggle 到目标状态
-                            valid.forEach { e ->
-                                if (e.key !in WatchSync.selectedKeys) WatchSync.toggleKey(e.key)
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { MiuixText("全选有效源", fontSize = 12.sp) }
-                    Button(
-                        onClick = {
-                            valid.forEach { e ->
-                                if (e.key in WatchSync.selectedKeys) WatchSync.toggleKey(e.key)
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { MiuixText("清除选择", fontSize = 12.sp) }
-                }
-                WatchSync.catalog.forEach { e ->
-                    val checked = e.key in WatchSync.selectedKeys
-                    Panel {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                state = if (checked) ToggleableState.On else ToggleableState.Off,
-                                onClick = { if (e.valid) WatchSync.toggleKey(e.key) },
-                            )
-                            Column {
-                                Body(e.name.ifEmpty { e.key }, 15)
-                                Hint("Key：${e.key}")
-                            }
-                        }
-                        Hint(e.apiUrl)
-                        if (!e.valid) Hint("配置无效：${e.error}")
-                        Hint("detailPath ${e.detailPath}")
-                        Hint("photoPath ${e.photoPath}")
-                        Hint("searchPath ${e.searchPath}")
-                    }
-                }
-            }
-            Button(
-                onClick = { WatchSync.sendSelectedSources() },
+@Composable
+private fun SyncSection(context: android.content.Context) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeader("漫画源同步", "读取完整配置，选择源并分别设置 Cookie，再发送到设备。")
+        Panel {
+            Body("漫画源 API 地址")
+            var api by remember { mutableStateOf("") }
+            TextField(
+                value = api,
+                onValueChange = { api = it },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = WatchSync.selectedKeys.isNotEmpty() && WatchSync.handshake == WatchSync.Handshake.READY,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { MiuixText("同步所选源到设备", fontSize = 13.sp) }
-            Spacer(Modifier.height(8.dp))
+                label = "https://你的漫画源地址",
+            )
+            Hint("输入完整地址后点击「读取 / 刷新配置」获取 /config；同步复用本次配置。支持域名、IP、localhost、端口及路径前缀，裸地址默认 HTTPS。")
+            Button(
+                onClick = { WatchSync.loadCatalog(api) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { MiuixText("读取 / 刷新配置", fontSize = 13.sp) }
         }
+        Panel {
+            Body(WatchSync.catalogMessage, 14)
+            if (WatchSync.syncStatus.isNotEmpty()) Hint(WatchSync.syncStatus)
+        }
+        if (WatchSync.catalog.isNotEmpty()) {
+            val valid = WatchSync.catalog.filter { it.valid }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = {
+                        valid.forEach { e -> if (e.key !in WatchSync.selectedKeys) WatchSync.toggleKey(e.key) }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { MiuixText("全选有效源", fontSize = 12.sp) }
+                Button(
+                    onClick = {
+                        valid.forEach { e -> if (e.key in WatchSync.selectedKeys) WatchSync.toggleKey(e.key) }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { MiuixText("清除选择", fontSize = 12.sp) }
+            }
+            WatchSync.catalog.forEach { e ->
+                val checked = e.key in WatchSync.selectedKeys
+                Panel {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            state = if (checked) ToggleableState.On else ToggleableState.Off,
+                            onClick = { if (e.valid) WatchSync.toggleKey(e.key) },
+                        )
+                        Column {
+                            Body(e.name.ifEmpty { e.key }, 15)
+                            Hint("Key：${e.key}")
+                        }
+                    }
+                    Hint(e.apiUrl)
+                    if (!e.valid) Hint("配置无效：${e.error}")
+                    Hint("detailPath ${e.detailPath}")
+                    Hint("photoPath ${e.photoPath}")
+                    Hint("searchPath ${e.searchPath}")
+                }
+            }
+        }
+        Button(
+            onClick = { WatchSync.sendSelectedSources() },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = WatchSync.selectedKeys.isNotEmpty() && WatchSync.handshake == WatchSync.Handshake.READY,
+            colors = ButtonDefaults.buttonColorsPrimary(),
+        ) { MiuixText("同步所选源到设备", fontSize = 13.sp) }
     }
 }
 
-// ── 设备书架（插件 build_data_ui）───────────────────────────────
-private fun androidx.compose.foundation.lazy.LazyListScope.dataTab() {
-    item {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionHeader("设备书架管理", "读取手环已缓存的漫画和漫画源，支持封面回传与内容移除。")
-            Panel {
-                Body("数据来源与同步状态")
-                Hint(WatchSync.deviceStatus)
-            }
-            Button(
-                onClick = { WatchSync.requestDeviceData() },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = WatchSync.handshake == WatchSync.Handshake.READY,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { MiuixText("读取快应用数据", fontSize = 13.sp) }
-            if (WatchSync.deviceComics.isNotEmpty()) {
-                WatchSync.deviceComics.forEach { c ->
-                    Panel {
-                        Body(c.name.ifEmpty { "（未命名）" }, 15)
-                        Hint("${c.pageCount} 页 · ${c.chapters} 话")
-                        if (c.cover != null) Hint("封面已回传（${c.cover.length}B）")
-                    }
-                }
-            }
-            if (WatchSync.deviceSources.isNotEmpty()) {
-                WatchSync.deviceSources.forEach { s ->
-                    Panel {
-                        Body(s.name.ifEmpty { s.key }, 15)
-                        Hint("Key：${s.key}")
-                        Hint(s.apiUrl)
-                    }
-                }
-            }
-            if (WatchSync.deviceComics.isEmpty() && WatchSync.deviceSources.isEmpty()) {
-                Panel {
-                    Body("尚未获取设备数据", 15)
-                    Hint("保持手环屏幕亮起并与本机连接，点击上方按钮拉取书架清单。")
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
+// ── 设备书架（插件 build_data_ui）：漫画 / 源 分开两段 ───────────────
+@Composable
+private fun DataSection() {
+    SectionHeader("设备书架管理", "读取手环已缓存的漫画和漫画源，支持封面回传与内容移除。")
+    Panel {
+        Body("数据来源与同步状态")
+        Hint(WatchSync.deviceStatus)
+        if (WatchSync.deleteStatus.isNotEmpty()) Hint(WatchSync.deleteStatus)
     }
+    Button(
+        onClick = { WatchSync.requestDeviceData() },
+        modifier = Modifier.fillMaxWidth(),
+        enabled = WatchSync.handshake == WatchSync.Handshake.READY,
+        colors = ButtonDefaults.buttonColorsPrimary(),
+    ) { MiuixText("读取快应用数据", fontSize = 13.sp) }
+    BookShelfSection()
 }
 
 // ── 本地漫画（插件 upload::overview）───────────────────────────
-private fun androidx.compose.foundation.lazy.LazyListScope.uploadTab() {
-    item {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            var multi by remember { mutableIntStateOf(0) }
-            TabRow(
-                tabs = listOf("单本漫画", "多章节漫画"),
-                selectedTabIndex = multi,
-                onTabSelected = { multi = it },
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
-            Panel {
-                Hint("设备连接 · 传输方式")
-                Body("开启局域网高速传输", 15)
-                Hint("手机端填一次宿主 IPv4，发送更快；不填则用蓝牙互联。")
-            }
-            Panel {
-                Body("发送目标")
-                Hint("当前作品身份：首次新建，再次发送更新同一作品。可在设备书架选择已有本地作品。")
-            }
-            Panel {
-                Hint("待发送草稿（点击编辑名称）")
-                Body("未命名漫画（点击设置名称）", 16)
-                Hint("单本模式 · 已整理 0 页正文")
-            }
-            Button(
-                onClick = { /* 本地漫画导入：下一轮接 import_comic_header/chunk/done */ },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = false,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { MiuixText("发送整本到设备", fontSize = 13.sp) }
-            Hint("请添加至少一页正文图片即可发送。支持 JPG/PNG/WebP/BMP/GIF。")
-            Spacer(Modifier.height(8.dp))
+@Composable
+private fun UploadSection() {
+    var multi by remember { mutableIntStateOf(0) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        TabRow(
+            tabs = listOf("单本漫画", "多章节漫画"),
+            selectedTabIndex = multi,
+            onTabSelected = { multi = it },
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        Panel {
+            Hint("设备连接 · 传输方式")
+            Body("开启局域网高速传输", 15)
+            Hint("手机端填一次宿主 IPv4，发送更快；不填则用蓝牙互联。")
         }
+        Panel {
+            Body("发送目标")
+            Hint("当前作品身份：首次新建，再次发送更新同一作品。可在设备书架选择已有本地作品。")
+        }
+        Panel {
+            Hint("待发送草稿（点击编辑名称）")
+            Body("未命名漫画（点击设置名称）", 16)
+            Hint("单本模式 · 已整理 0 页正文")
+        }
+        Button(
+            onClick = { /* 本地漫画导入：下一轮接 import_comic_header/chunk/done */ },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = false,
+            colors = ButtonDefaults.buttonColorsPrimary(),
+        ) { MiuixText("发送整本到设备", fontSize = 13.sp) }
+        Hint("请添加至少一页正文图片即可发送。支持 JPG/PNG/WebP/BMP/GIF。")
     }
 }
 

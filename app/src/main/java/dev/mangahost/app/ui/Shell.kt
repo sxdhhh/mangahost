@@ -110,6 +110,9 @@ fun MangahostShell() {
         entry<MangaRoute.Appearance> {
             AppearancePage(onBack = { navigator.pop() })
         }
+        entry<MangaRoute.AstroBox> {
+            AstroBoxPage(onBack = { navigator.pop() })
+        }
     }
 }
 
@@ -232,6 +235,7 @@ private fun RootShell(navigator: MangaNavigator) {
                     MainTab.SETTINGS -> SettingsScreen(
                         onOpenAbout = { navigator.push(MangaRoute.About) },
                         onOpenAppearance = { navigator.push(MangaRoute.Appearance) },
+                        onOpenAstroBox = { navigator.push(MangaRoute.AstroBox) },
                     )
                 }
             }
