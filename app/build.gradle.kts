@@ -45,8 +45,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     buildFeatures {
@@ -89,4 +89,8 @@ dependencies {
     // Kyant backdrop：液态玻璃开关（LiquidToggle，Praxis 同款）+ 形状
     implementation(libs.kyant.backdrop)
     implementation(libs.kyant.shapes)
+}
+
+kotlin {
+    jvmToolchain(21)
 }
