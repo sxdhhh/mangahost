@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -45,31 +47,50 @@ enum class MainTab(val title: String) {
 private val BottomBarHeight: Dp = 64.dp
 /** 底栏自身外边距（PraxisBottomBar 内部 bottom padding 12.dp）。 */
 private val BottomBarBreath: Dp = 12.dp
+/** 底栏再上抬一点（用户要求「悬浮导航栏向上稍微移动一点」）。 */
+private val BottomBarLift: Dp = 8.dp
 
 /**
- * 应用壳：Scaffold（Praxis 同款渐变模糊顶栏）+ 三个 Tab + 悬浮液态玻璃底栏。
+ * 应用壳：Pager（横向切页动画）+ 渐变模糊顶栏 + 两个 Tab + 液态玻璃底栏。
  *
- * ## 液态玻璃底栏的层级纪律（Praxis 的教训）
+ * ## 切页动画（Praxis `MainShellPage` + `MainPagerState` 同款）
  *
- *  - 底栏放 `AppScaffold` 的 `bottomBar` 槽：它在内容层的 `layerBackdrop` 采样源**之外**，
- *    不会被录进内容采样（否则玻璃采到自己 → 一圈重影）；
- *  - `LocalBottomBarInset` 只经 `AppScaffold` 换成 `LocalScrollBottomLimit` 进滚动容器
- *    的 `contentPadding.bottom`，**不进内容区 PaddingValues**；内容能从玻璃底栏下方穿过；
- *  - 顶部同理：`LocalTopBarInset` 由滚动容器当 `contentPadding.top` 消费，
- *    内容初始在顶栏下方、滚动时能穿过顶栏下方（否则渐变模糊采不到内容）。
+ *  - `HorizontalPager` 驱动三 Tab，`userScrollEnabled = true`（可横滑），
+ *    `overscrollEffect = null`（Pager 自带边缘高光与液态玻璃底栏叠起来很脏），
+ *    `beyondViewportPageCount = 1`（预组合相邻页，避免切过去白一帧）；
+ *  - 底栏点击 → [MainPagerState.animateToPage]（选中态**先亮**、`MutatePriority.UserInput`
+ *    可抢手势、距离累加补齐、时长跟距离 `100*distance+100`）；
+ *  - 手势滑动结束 → `LaunchedEffect(currentPage) { mainPagerState.syncPage() }`
+ *    （`isNavigating` 时不同步，避免连点时把刚点亮的选中态拽回去）。
  *
- * ## 预测性返回（miuix `PredictiveBackHandler`，与 zurück 链共存）
+ * ## 层级纪律（Praxis 的教训）
  *
+ *  - 内容（含 Pager）包在 `AppScaffold` 的 `layerBackdrop` 里；底栏在 `bottomBar` 槽，
+ *    在采样源**之外**（否则玻璃采到自己 → 一圈重影）；
+ *  - `LocalBottomBarInset` 只经 `AppScaffold` 换成 `LocalScrollBottomLimit` 进滚动容器的
+ *    `contentPadding.bottom`，**不进内容区 PaddingValues**：内容从玻璃下穿过；
+ *  - 顶部 `LocalTopBarInset` 由滚动容器当 `contentPadding.top` 消费。
+ * ## 预测性返回
  *  - About 子页：返回关闭 About；
- *  - 非主页 Tab（漫画 / 设置）：返回回到主页（Praxis `MainScreenBackHandler` 思路）；
+ *  - 非主页 Tab（漫画 / 设置）：返回**带动画**回到主页（`mainPagerState.animateToPage(HOME)`）；
  *  - 主页：不拦截 → 系统默认退出。
  */
 @Composable
 fun MangahostShell() {
-    var tab by remember { mutableStateOf(MainTab.HOME) }
+    val pagerState = rememberPagerState(
+        initialPage = MainTab.HOME.ordinal,
+        pageCount = { MainTab.entries.size },
+    )
+    val mainPagerState = rememberMainPagerState(pagerState)
+    val currentPage = pagerState.currentPage
+    val selectedTab = MainTab.entries.getOrElse(mainPagerState.selectedPage) { MainTab.HOME }
     var showAbout by remember { mutableStateOf(false) }
+    var showAppearance by remember { mutableStateOf(false) }
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomBarSlot: Dp = BottomBarHeight + BottomBarBreath + navBarBottom
+    val bottomBarSlot: Dp = BottomBarHeight + BottomBarBreath + BottomBarLift + navBarBottom
+
+    // 手势横滑后同步选中态（isNavigating 期间同步会被拽回去）。
+    LaunchedEffect(currentPage) { mainPagerState.syncPage() }
 
     // ---- 更新 / 公告弹窗（跨 Tab 共用；关闭动画用数据+show 两层） ----
     var updateVisible by remember { mutableStateOf(false) }
@@ -97,29 +118,39 @@ fun MangahostShell() {
         }
     }
 
-    // ---- 预测性返回：二级页 / 非主页 Tab ----
-    // ① About 子页：返回关闭 About。手势进度流向空消费（关页动画由 AboutPage 自己处理）。
+    // ---- 预测性返回 ----
+    // ⓪ 外观子页：返回关闭外观（优先于用 About 判据的其它 handler）。
     PredictiveBackHandler(
-        enabled = showAbout,
-        onProgress = { events -> events.collect { /* 不消费中途进度 */ } },
+        enabled = showAppearance,
+        onProgress = { events -> events.collect { } },
+        onCommit = { showAppearance = false },
+        onCancel = { },
+    )
+    // ① About 子页：返回关闭 About。
+    PredictiveBackHandler(
+        enabled = showAbout && !showAppearance,
+        onProgress = { events -> events.collect { } },
         onCommit = { showAbout = false },
         onCancel = { },
     )
-    // ② 非主页 Tab：返回回到主页（主页不拦截，留给系统退出 App）。
+    // ② 非主页 Tab：返回带动画回到主页（主页不拦截，留给系统退出 App）。
     PredictiveBackHandler(
-        enabled = !showAbout && tab != MainTab.HOME,
-        onProgress = { events -> events.collect { /* 同上 */ } },
-        onCommit = { tab = MainTab.HOME },
+        enabled = !showAbout && !showAppearance && selectedTab != MainTab.HOME,
+        onProgress = { events -> events.collect { } },
+        onCommit = { mainPagerState.animateToPage(MainTab.HOME.ordinal) },
         onCancel = { },
     )
 
     CompositionLocalProvider(LocalBottomBarInset provides bottomBarSlot) {
-        if (showAbout) {
+        if (showAppearance) {
+            // 外观子页：自带 AppScaffold（渐变模糊顶栏 + 返回箭头）
+            dev.mangahost.app.ui.appearance.AppearancePage(onBack = { showAppearance = false })
+        } else if (showAbout) {
             // AboutPage 自带 Scaffold + 返回箭头；全屏盖住壳（底栏自然被盖）。
             AboutPage(onBack = { showAbout = false })
         } else {
             AppScaffold(
-                title = tab.title,
+                title = selectedTab.title,
                 modifier = Modifier.fillMaxSize(),
                 bottomBar = {
                     val backdrop = LocalPageBackdrop.current
@@ -129,26 +160,22 @@ fun MangahostShell() {
                         GlassBackend.useLowPipeline -> FloatingBottomBarMode.Blur
                         else -> FloatingBottomBarMode.LiquidGlass
                     }
+                    val barModifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = navBarBottom + BottomBarLift)
                     if (backdrop == null) {
-                        // 无采样源（低版本 / 未下发）：实色 miuix 底栏，不碰 blur 类。
                         FallbackBottomBar(
-                            tab = tab,
-                            onSelect = { tab = it },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = navBarBottom),
+                            tab = selectedTab,
+                            onSelect = { mainPagerState.animateToPage(it.ordinal) },
+                            modifier = barModifier,
                         )
                     } else {
                         FloatingBottomBar(
                             items = MainTab.entries,
-                            selectedIndex = { MainTab.entries.indexOf(tab).coerceAtLeast(0) },
-                            onSelected = { index ->
-                                MainTab.entries.getOrNull(index)?.let { tab = it }
-                            },
+                            selectedIndex = { mainPagerState.selectedPage },
+                            onSelected = { index -> mainPagerState.animateToPage(index) },
                             backdrop = backdrop,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = navBarBottom),
+                            modifier = barModifier,
                             mode = mode,
                             colors = FloatingBottomBarDefaults.colors(
                                 containerColor = MiuixTheme.colorScheme.surface,
@@ -170,11 +197,21 @@ fun MangahostShell() {
                     }
                 },
             ) { _ ->
-                Box(Modifier.fillMaxSize()) {
-                    when (tab) {
+                // Pager 在内容区（AppScaffold 的 layerBackdrop 采样源内）
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = true,
+                    overscrollEffect = null,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.fillMaxSize(),
+                ) { page ->
+                    when (MainTab.entries.getOrElse(page) { MainTab.HOME }) {
                         MainTab.HOME -> HomePage()
                         MainTab.MANGA -> MangaScreen()
-                        MainTab.SETTINGS -> SettingsScreen(onOpenAbout = { showAbout = true })
+                        MainTab.SETTINGS -> SettingsScreen(
+                        onOpenAbout = { showAbout = true },
+                        onOpenAppearance = { showAppearance = true },
+                    )
                     }
                 }
             }

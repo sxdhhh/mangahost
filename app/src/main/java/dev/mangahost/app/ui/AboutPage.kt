@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -54,14 +55,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.onEach
 import dev.mangahost.app.BuildConfig
 import dev.mangahost.app.R
-import dev.mangahost.app.core.UpdateCenter
 import dev.mangahost.app.ui.kit.BgEffectBackground
 import dev.mangahost.app.ui.kit.ColorBlendToken
 import dev.mangahost.app.ui.kit.isInDarkTheme
 import dev.mangahost.app.ui.kit.rememberBlurBackdrop
-import kotlinx.coroutines.flow.onEach
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
@@ -87,34 +87,27 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import androidx.compose.ui.graphics.BlendMode as ComposeBlendMode
 
 /**
- * 关于页 —— **直接抄 KernelSU-Style-UI-Kit 的 `AboutMiuix.kt`**（2026-12-20 用户要求）。
+ * 关于页 —— **逐行复刻 KernelSU-Style-UI-Kit 的 `AboutMiuix.kt`**（449 行），
+ * 与引导页同做法：原版动画逻辑一行不改，只换成本应用的数据（包名 / R / 应用名 / 版本 / 链接）。
  *
- * 来源：`/root/repos/KernelSU-Style-UI-Kit/app/src/main/java/com/example/kernelsustyleuikit/ui/screen/about/AboutMiuix.kt`
- * （449 行）。这里保留了原版的整套结构与数值：
- *  - `Scaffold` + `SmallTopAppBar`（返回箭头在 RTL 下 scaleX 翻转）
- *  - 顶栏色随 `scrollProgress`（0..1，来自 LazyColumn 第一项偏移）切换：
- *    未到底 `Color.Transparent`、到底 `colorScheme.surface`，模糊激活时透明
- *  - `BgEffectBackground(dynamicBackground = true)` 流动渐变背景（`ui/kit/BgEffectBackground.kt` 自 kit 拷贝）
- *  - 大 logo：`Image(R.drawable.ic_launcher_foreground)` + `textureBlur`（`burnColors = logoBlend`，
- *    浅色 `#cc4a4a4a ColorBurn / #ff4f4f4f LinearLight / #ff1af200 Lab`，深色 `#e6a1a1a1 ColorDodge / #4de6e6e6 LinearLight / #ff1af500 Lab`）
- *  - 滚动时三段（icon / 应用名 / 版本）按各自进度淡出 + 缩 0.95，进度用 `snapshotFlow` 计算
- *  - `logoSpacer` 占位高度公式：`logoHeightDp + 52 + logoPadding.top - scrollPadding.top + 126`
- *  - 底部 Card（`ArrowPreference` 行）列出关于链接；`navigationBars + captionBar` 底距
- *
- * 与 kit 的差异（只有这两处，都是应用相关）：
- *  1. `state.links` 由本应用提供：GitHub 仓库 / 交流群 977837130 / 作者 sxd
- *  2. `enableBlur` 恒 true（mangahost 没有「模糊开关」设置，默认开启）
+ * 原版「三段淡出」必须照抄（此前手写近似版最明显的问题就在这）：
+ *  - 不是用 `scrollProgress` 切三段，而是用 **窗口坐标** `logoAreaY / iconY / projectNameY / versionCodeY`
+ *    算出各段长度 `stage1/2/3TotalLength`，再用 `firstVisibleItemScrollOffset` 逐段推进；
+ *  - `initialLogoAreaY` 只记一次，避免列表尺寸变化时基准漂移；
+ *  - `logoPadding.top = innerPadding.top + 40.dp`，spacer 高度 = `logoHeightDp + 52 + logoPadding.top - scrollPadding.top + 126.dp`；
+ *  - `BgEffectBackground(dynamicBackground = effectBackground, alpha = { 1f - scrollProgress })`，
+ *    `effectBackground = isRuntimeShaderSupported() && enableBlur && SDK >= 34`（原版 `VANILLA_ICE_CREAM`）。
  */
 @Composable
 fun AboutPage(onBack: () -> Unit) {
-    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val links = remember {
         listOf(
-            LinkInfo("查看源码（GitHub）", "https://github.com/${UpdateCenter.OWNER}/${UpdateCenter.REPO}"),
+            LinkInfo("查看源码（GitHub）", "https://github.com/${dev.mangahost.app.core.UpdateCenter.OWNER}/${dev.mangahost.app.core.UpdateCenter.REPO}"),
             LinkInfo("交流群 977837130（QQ）", "https://qm.qq.com/q/977837130"),
-            LinkInfo("作者：sxd", "https://github.com/${UpdateCenter.OWNER}"),
+            LinkInfo("作者：sxd", "https://github.com/${dev.mangahost.app.core.UpdateCenter.OWNER}"),
         )
     }
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     AboutScreenMiuix(
         title = "关于",
         appName = "MangaHost",
@@ -125,7 +118,7 @@ fun AboutPage(onBack: () -> Unit) {
     )
 }
 
-/** kit 的 `LinkInfo` 等价物（只 list 用，避免依赖 kit 的 about 包）。 */
+/** 原版 `AboutUiState` 的本应用等价物。 */
 data class LinkInfo(val fullText: String, val url: String)
 
 @Composable
@@ -151,7 +144,7 @@ private fun AboutScreenMiuix(
             }
         }
     }
-    val enableBlur = true
+    val enableBlur = true // 原版 `LocalEnableBlur`：本应用无模糊开关，恒开
     val barBlurBackdrop = rememberBlurBackdrop(enableBlur)
     val blurActive = barBlurBackdrop != null && scrollProgress == 1f
     val barColor = if (blurActive) {
@@ -162,45 +155,47 @@ private fun AboutScreenMiuix(
 
     Scaffold(
         topBar = {
-            top.yukonga.miuix.kmp.basic.SmallTopAppBar(
-                title = title,
-                scrollBehavior = topAppBarScrollBehavior,
-                color = barColor,
-                titleColor = colorScheme.onSurface.copy(
-                    alpha = ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f),
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        val layoutDirection = LocalLayoutDirection.current
-                        Icon(
-                            modifier = Modifier.graphicsLayer {
-                                if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
-                            },
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = null,
-                            tint = colorScheme.onBackground,
-                        )
-                    }
-                },
-            )
+            dev.mangahost.app.ui.kit.BlurredBar(backdrop = barBlurBackdrop, blurActive = blurActive) {
+                SmallTopAppBar(
+                    title = title,
+                    scrollBehavior = topAppBarScrollBehavior,
+                    color = barColor,
+                    titleColor = colorScheme.onSurface.copy(
+                        alpha = ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f),
+                    ),
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onBack,
+                        ) {
+                            val layoutDirection = LocalLayoutDirection.current
+                            Icon(
+                                modifier = Modifier.graphicsLayer {
+                                    if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
+                                },
+                                imageVector = MiuixIcons.Back,
+                                contentDescription = null,
+                                tint = colorScheme.onBackground,
+                            )
+                        }
+                    },
+                )
+            }
         },
         popupHost = { },
         contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
     ) { innerPadding ->
-        Box(
-            modifier = if (barBlurBackdrop != null) Modifier.layerBackdrop(barBlurBackdrop) else Modifier,
-        ) {
+        Box(modifier = if (barBlurBackdrop != null) Modifier.layerBackdrop(barBlurBackdrop) else Modifier) {
             AboutContent(
+                title = title,
                 appName = appName,
                 versionName = versionName,
                 links = links,
+                onOpenLink = onOpenLink,
                 innerPadding = innerPadding,
                 topAppBarScrollBehavior = topAppBarScrollBehavior,
                 lazyListState = lazyListState,
                 scrollProgress = scrollProgress,
                 onLogoHeightChanged = { logoHeightPx = it },
-                enableBlur = enableBlur,
-                onOpenLink = onOpenLink,
             )
         }
     }
@@ -208,21 +203,25 @@ private fun AboutScreenMiuix(
 
 @Composable
 private fun AboutContent(
+    title: String,
     appName: String,
     versionName: String,
     links: List<LinkInfo>,
+    onOpenLink: (String) -> Unit,
     innerPadding: PaddingValues,
     topAppBarScrollBehavior: ScrollBehavior,
     lazyListState: LazyListState,
     scrollProgress: Float,
     onLogoHeightChanged: (Int) -> Unit,
-    enableBlur: Boolean,
-    onOpenLink: (String) -> Unit,
 ) {
     val layoutDirection = LocalLayoutDirection.current
     val density = LocalDensity.current
     val backdrop = rememberLayerBackdrop()
+
     val isInDark = isInDarkTheme()
+    val enableBlur = true
+    val effectBackground =
+        remember(enableBlur) { isRuntimeShaderSupported() && enableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM }
     val blendColors = remember(isInDark) {
         if (isInDark) ColorBlendToken.Overlay_Thin_Light
         else ColorBlendToken.Pured_Regular_Light
@@ -244,88 +243,92 @@ private fun AboutContent(
     }
     // Logo parallax/fade tracking
     var logoHeightDp by remember { mutableStateOf(300.dp) }
+    var logoAreaY by remember { mutableFloatStateOf(0f) }
+    var iconY by remember { mutableFloatStateOf(0f) }
+    var projectNameY by remember { mutableFloatStateOf(0f) }
+    var versionCodeY by remember { mutableFloatStateOf(0f) }
     var iconProgress by remember { mutableFloatStateOf(0f) }
     var projectNameProgress by remember { mutableFloatStateOf(0f) }
     var versionCodeProgress by remember { mutableFloatStateOf(0f) }
-
+    var initialLogoAreaY by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(lazyListState) {
         snapshotFlow { lazyListState.firstVisibleItemScrollOffset }
-            .onEach { _ ->
+            .onEach { offset ->
                 if (lazyListState.firstVisibleItemIndex > 0) {
-                    iconProgress = 1f
-                    projectNameProgress = 1f
-                    versionCodeProgress = 1f
+                    if (iconProgress != 1f) iconProgress = 1f
+                    if (projectNameProgress != 1f) projectNameProgress = 1f
+                    if (versionCodeProgress != 1f) versionCodeProgress = 1f
                     return@onEach
                 }
-                iconProgress = ((scrollProgress - 0.05f) / 0.15f).coerceIn(0f, 1f)
-                projectNameProgress = ((scrollProgress - 0.20f) / 0.15f).coerceIn(0f, 1f)
-                versionCodeProgress = ((scrollProgress - 0.35f) / 0.15f).coerceIn(0f, 1f)
+                if (initialLogoAreaY == 0f && logoAreaY > 0f) {
+                    initialLogoAreaY = logoAreaY
+                }
+                val refLogoAreaY = if (initialLogoAreaY > 0f) initialLogoAreaY else logoAreaY
+                val stage1TotalLength = refLogoAreaY - versionCodeY
+                val stage2TotalLength = versionCodeY - projectNameY
+                val stage3TotalLength = projectNameY - iconY
+                val versionCodeDelay = stage1TotalLength * 0.5f
+                versionCodeProgress = ((offset.toFloat() - versionCodeDelay) / (stage1TotalLength - versionCodeDelay).coerceAtLeast(1f))
+                    .coerceIn(0f, 1f)
+                projectNameProgress = ((offset.toFloat() - stage1TotalLength) / stage2TotalLength.coerceAtLeast(1f))
+                    .coerceIn(0f, 1f)
+                iconProgress = ((offset.toFloat() - stage1TotalLength - stage2TotalLength) / stage3TotalLength.coerceAtLeast(1f))
+                    .coerceIn(0f, 1f)
             }
             .collect { }
     }
-
-    val scrollPadding = topAppBarScrollBehavior.state.heightOffset.let { WindowInsets.systemBars.asPaddingValues() }
-    val logoPadding = WindowInsets.systemBars.asPaddingValues()
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(
-                if (enableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && isRuntimeShaderSupported()) {
-                    Modifier
-                } else Modifier,
-            ),
+    val scrollPadding = PaddingValues(
+        top = innerPadding.calculateTopPadding(),
+        start = innerPadding.calculateStartPadding(layoutDirection),
+        end = innerPadding.calculateEndPadding(layoutDirection),
+    )
+    val logoPadding = PaddingValues(
+        top = innerPadding.calculateTopPadding() + 40.dp,
+        start = innerPadding.calculateStartPadding(layoutDirection),
+        end = innerPadding.calculateEndPadding(layoutDirection),
+    )
+    BgEffectBackground(
+        dynamicBackground = effectBackground,
+        modifier = Modifier.fillMaxSize(),
+        bgModifier = Modifier.layerBackdrop(backdrop),
+        isFullSize = true,
+        effectBackground = effectBackground,
+        alpha = { 1f - scrollProgress },
     ) {
-        BgEffectBackground(
-            dynamicBackground = true,
-            modifier = Modifier.fillMaxSize(),
-            isFullSize = true,
+        // Logo area
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    top = logoPadding.calculateTopPadding() + 52.dp,
+                    start = logoPadding.calculateStartPadding(layoutDirection),
+                    end = logoPadding.calculateEndPadding(layoutDirection),
+                )
+                .onSizeChanged { size ->
+                    with(density) { logoHeightDp = size.height.toDp() }
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding()),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .size(100.dp)
+                    .clipToBounds()
+                    .graphicsLayer {
+                        alpha = 1 - iconProgress
+                        scaleX = 1 - (iconProgress * 0.05f)
+                        scaleY = 1 - (iconProgress * 0.05f)
+                    }
+                    .onGloballyPositioned { coordinates ->
+                        if (iconY != 0f) return@onGloballyPositioned
+                        val y = coordinates.positionInWindow().y
+                        val size = coordinates.size
+                        iconY = y + size.height
+                    },
             ) {
-                Spacer(Modifier.height(56.dp))
-                Box(
-                    contentAlignment = Alignment.Center,
+                Image(
                     modifier = Modifier
-                        .size(100.dp)
-                        .clipToBounds()
-                        .graphicsLayer {
-                            alpha = 1 - iconProgress
-                            scaleX = 1 - (iconProgress * 0.05f)
-                            scaleY = 1 - (iconProgress * 0.05f)
-                        },
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_launcher_foreground),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .requiredSize(245.dp)
-                            .then(
-                                if (enableBlur) {
-                                    Modifier.textureBlur(
-                                        backdrop = backdrop,
-                                        shape = RoundedCornerShape(0.dp),
-                                        blurRadius = 150f,
-                                        colors = BlurColors(blendColors = logoBlend),
-                                        contentBlendMode = ComposeBlendMode.DstIn,
-                                        enabled = true,
-                                    )
-                                } else Modifier,
-                            ),
-                    )
-                }
-                Text(
-                    modifier = Modifier
-                        .padding(top = 12.dp, bottom = 5.dp)
-                        .graphicsLayer {
-                            alpha = 1 - projectNameProgress
-                            scaleX = 1 - (projectNameProgress * 0.05f)
-                            scaleY = 1 - (projectNameProgress * 0.05f)
-                        }
+                        .requiredSize(245.dp)
                         .then(
                             if (enableBlur) {
                                 Modifier.textureBlur(
@@ -338,89 +341,135 @@ private fun AboutContent(
                                 )
                             } else Modifier,
                         ),
-                    text = appName,
-                    color = colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 35.sp,
-                )
-                Text(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            alpha = 1 - versionCodeProgress
-                            scaleX = 1 - (versionCodeProgress * 0.05f)
-                            scaleY = 1 - (versionCodeProgress * 0.05f)
-                        },
-                    color = colorScheme.onSurfaceVariantSummary,
-                    text = versionName,
-                    fontSize = 14.sp,
-                    textAlign = TextAlign.Center,
+                    painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                    colorFilter = ColorFilter.tint(colorScheme.onBackground),
+                    contentDescription = null,
                 )
             }
-
-            LazyColumn(
-                state = lazyListState,
+            Text(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .scrollEndHaptic()
-                    .overScrollVertical()
-                    .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
-                contentPadding = PaddingValues(
-                    top = scrollPadding.calculateTopPadding(),
-                    start = scrollPadding.calculateStartPadding(layoutDirection),
-                    end = scrollPadding.calculateEndPadding(layoutDirection),
-                ),
-                overscrollEffect = null,
-            ) {
-                item(key = "logoSpacer") {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(
-                                logoHeightDp + 52.dp + logoPadding.calculateTopPadding() - scrollPadding.calculateTopPadding() + 126.dp,
-                            )
-                            .onSizeChanged { onLogoHeightChanged(it.height) },
-                    )
-                }
-                item(key = "about") {
-                    Column(
-                        modifier = Modifier
-                            .fillParentMaxHeight()
-                            .padding(bottom = innerPadding.calculateBottomPadding() + 12.dp),
-                    ) {
-                        Card(
-                            modifier = Modifier
-                                .padding(horizontal = 12.dp)
-                                .then(
-                                    if (enableBlur) {
-                                        Modifier.textureBlur(
-                                            backdrop = backdrop,
-                                            shape = RoundedCornerShape(16.dp),
-                                            blurRadius = 60f,
-                                            colors = BlurColors(blendColors = blendColors),
-                                            enabled = true,
-                                        )
-                                    } else Modifier,
-                                ),
-                            colors = CardDefaults.defaultColors(
-                                if (enableBlur) Color.Transparent else colorScheme.surfaceContainer,
-                                Color.Transparent,
-                            ),
-                        ) {
-                            links.forEach {
-                                ArrowPreference(
-                                    title = it.fullText,
-                                    onClick = { onOpenLink(it.url) },
-                                )
-                            }
-                        }
-                        Spacer(
-                            Modifier.height(
-                                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-                                    WindowInsets.captionBar.asPaddingValues().calculateBottomPadding(),
-                            ),
-                        )
+                    .padding(top = 12.dp, bottom = 5.dp)
+                    .onGloballyPositioned { coordinates ->
+                        if (projectNameY != 0f) return@onGloballyPositioned
+                        val y = coordinates.positionInWindow().y
+                        val size = coordinates.size
+                        projectNameY = y + size.height
                     }
+                    .graphicsLayer {
+                        alpha = 1 - projectNameProgress
+                        scaleX = 1 - (projectNameProgress * 0.05f)
+                        scaleY = 1 - (projectNameProgress * 0.05f)
+                    }
+                    .then(
+                        if (enableBlur) {
+                            Modifier.textureBlur(
+                                backdrop = backdrop,
+                                shape = RoundedCornerShape(0.dp),
+                                blurRadius = 150f,
+                                colors = BlurColors(blendColors = logoBlend),
+                                contentBlendMode = ComposeBlendMode.DstIn,
+                                enabled = true,
+                            )
+                        } else Modifier,
+                    ),
+                text = appName,
+                color = colorScheme.onBackground,
+                fontWeight = FontWeight.Bold,
+                fontSize = 35.sp,
+            )
+            Text(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = 1 - versionCodeProgress
+                        scaleX = 1 - (versionCodeProgress * 0.05f)
+                        scaleY = 1 - (versionCodeProgress * 0.05f)
+                    }
+                    .onGloballyPositioned { coordinates ->
+                        if (versionCodeY != 0f) return@onGloballyPositioned
+                        val y = coordinates.positionInWindow().y
+                        val size = coordinates.size
+                        versionCodeY = y + size.height
+                    },
+                color = colorScheme.onSurfaceVariantSummary,
+                text = versionName,
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+        // Scrollable content
+        LazyColumn(
+            state = lazyListState,
+            modifier = Modifier
+                .fillMaxSize()
+                .scrollEndHaptic()
+                .overScrollVertical()
+                .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
+            contentPadding = PaddingValues(
+                top = scrollPadding.calculateTopPadding(),
+                start = scrollPadding.calculateStartPadding(layoutDirection),
+                end = scrollPadding.calculateEndPadding(layoutDirection),
+            ),
+            overscrollEffect = null,
+        ) {
+            // Transparent spacer matching logo height
+            item(key = "logoSpacer") {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(
+                            logoHeightDp + 52.dp + logoPadding.calculateTopPadding() - scrollPadding.calculateTopPadding() + 126.dp,
+                        )
+                        .onSizeChanged { size ->
+                            onLogoHeightChanged(size.height)
+                        }
+                        .onGloballyPositioned { coordinates ->
+                            val y = coordinates.positionInWindow().y
+                            val size = coordinates.size
+                            logoAreaY = y + size.height
+                        },
+                    contentAlignment = Alignment.TopCenter,
+                    content = { },
+                )
+            }
+            item(key = "about") {
+                Column(
+                    modifier = Modifier
+                        .fillParentMaxHeight()
+                        .padding(bottom = innerPadding.calculateBottomPadding() + 12.dp),
+                ) {
+                    Card(
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .then(
+                                if (enableBlur) {
+                                    Modifier.textureBlur(
+                                        backdrop = backdrop,
+                                        shape = RoundedCornerShape(16.dp),
+                                        blurRadius = 60f,
+                                        colors = BlurColors(blendColors = blendColors),
+                                        enabled = true,
+                                    )
+                                } else Modifier,
+                            ),
+                        colors = CardDefaults.defaultColors(
+                            if (enableBlur) Color.Transparent else colorScheme.surfaceContainer,
+                            Color.Transparent,
+                        ),
+                    ) {
+                        links.forEach {
+                            ArrowPreference(
+                                title = it.fullText,
+                                onClick = { onOpenLink(it.url) },
+                            )
+                        }
+                    }
+                    Spacer(
+                        Modifier.height(
+                            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+                                WindowInsets.captionBar.asPaddingValues().calculateBottomPadding(),
+                        ),
+                    )
                 }
             }
         }

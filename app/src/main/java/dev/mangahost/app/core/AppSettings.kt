@@ -10,8 +10,9 @@ import top.yukonga.miuix.kmp.theme.ThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
 
 /**
- * 应用设置（外观 / 启动选项）：主题模式、莫奈取色、调色板、颜色规范、
- * 选中的上游仓库与源模式。
+ * 应用设置（外观 / 启动选项）—— **结构对齐 Praxis `ThemeSettings`**：
+ * 主题模式、取色源（`Wallpaper` = 跟随壁纸 / `Custom` = 自定义品牌色）、
+ * 品牌色（ARGB）、调色板、颜色规范、预测性返回档位；另含选中的上游仓库与源模式。
  *
  * 采用「backing Compose state + 自定义 setter」：外部直接赋值属性
  * （`AppSettings.themeMode = ...`）就完成「改状态 + 落盘」；
@@ -19,30 +20,59 @@ import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
  *
  * （不要额外手写 `setXxx` 函数：会与 Kotlin 属性的 JVM setter 同名冲突
  *   `Platform declaration clash`。）
+ *
+ * ## 取色源为什么是枚举不是布尔
+ *
+ * miuix `ThemeController.currentColors()` 在 Monet 分支是
+ * `keyColor?.let { colorsFromSeed(...) } ?: platformDynamicColors(dark)`：
+ * **只要传了 keyColor，就永远不读系统壁纸色**。所以「跟随壁纸」必须让
+ * `keyColor == null`，而自定义色必须传 seed —— 两者是互斥的两种来源，
+ * 用枚举表达才不会出现「既想跟随壁纸又传了 seed」的矛盾态。
  */
 object AppSettings {
     private const val PREFS = "mangahost_settings"
     private const val KEY_THEME_MODE = "theme_mode"
-    private const val KEY_MONET = "monet_enabled"
+    private const val KEY_COLOR_SOURCE = "color_source"
+    private const val KEY_SEED = "seed_color_argb"
+    private const val KEY_MONET = "monet_enabled" // 旧键，仅用于迁移/兼容
     private const val KEY_PALETTE = "palette_style"
     private const val KEY_SPEC = "color_spec"
     private const val KEY_REPO = "selected_repo"
     private const val KEY_SOURCE = "source_mode"
 
-    /** 深浅模式（与是否跟随壁纸取色正交）。 */
+    /** 默认种子色（Praxis `ThemeSettings.DEFAULT_SEED_ARGB`）。 */
+    const val DEFAULT_SEED_ARGB: Long = 0xFF1B6EF3
+
+    /** 深浅模式（与取色源正交）。 */
     enum class ThemeMode(val label: String) {
         SYSTEM("跟随系统"),
         LIGHT("浅色"),
         DARK("深色"),
     }
 
+    /** 取色源：跟随壁纸（keyColor=null）/ 自定义品牌色（传 seed）。 */
+    enum class ColorSource(val label: String) {
+        WALLPAPER("跟随壁纸"),
+        CUSTOM("自定义色"),
+    }
+
+    /** 预测性返回动画档位（先存值；转场行为后续接）。 */
+    enum class PredictiveBackAnimation(val label: String) {
+        AOSP("系统（AOSP）"),
+        MIUIX("miuix 默认"),
+        SCALE("缩放移出"),
+        CLASSIC("经典缩放"),
+    }
+
     private var prefs: SharedPreferences? = null
     private var themeModeState by mutableStateOf(ThemeMode.SYSTEM)
-    private var monetState by mutableStateOf(true)
+    private var colorSourceState by mutableStateOf(ColorSource.WALLPAPER)
+    private var seedState by mutableStateOf(DEFAULT_SEED_ARGB)
     private var paletteState by mutableStateOf(ThemePaletteStyle.TonalSpot)
     private var specState by mutableStateOf(ThemeColorSpec.Spec2025)
     private var repoState by mutableStateOf(Repositories.DEFAULT.id)
     private var sourceState by mutableStateOf(HostOrchestrator.SourceMode.OFFICIAL)
+    private var predictiveBackState by mutableStateOf(PredictiveBackAnimation.AOSP)
 
     /** 主题模式（跟随系统 / 浅色 / 深色）。 */
     var themeMode: ThemeMode
@@ -52,12 +82,27 @@ object AppSettings {
             prefs?.edit()?.putString(KEY_THEME_MODE, value.name)?.apply()
         }
 
-    /** true = 莫奈取色（跟随系统壁纸）；false = 用默认品牌色。 */
-    var monetEnabled: Boolean
-        get() = monetState
+    /** 取色源：跟随壁纸 / 自定义品牌色。 */
+    var colorSource: ColorSource
+        get() = colorSourceState
         set(value) {
-            monetState = value
-            prefs?.edit()?.putBoolean(KEY_MONET, value)?.apply()
+            colorSourceState = value
+            prefs?.edit()?.putString(KEY_COLOR_SOURCE, value.name)?.apply()
+        }
+
+    /** 是否跟随壁纸取色（= colorSource == WALLPAPER 的派生布尔，供开关使用）。 */
+    var monetEnabled: Boolean
+        get() = colorSourceState == ColorSource.WALLPAPER
+        set(value) {
+            colorSource = if (value) ColorSource.WALLPAPER else ColorSource.CUSTOM
+        }
+
+    /** 自定义品牌色（0xAARRGGBB）。 */
+    var seedColorArgb: Long
+        get() = seedState
+        set(value) {
+            seedState = value
+            prefs?.edit()?.putLong(KEY_SEED, value)?.apply()
         }
 
     var paletteStyle: ThemePaletteStyle
@@ -90,13 +135,24 @@ object AppSettings {
             prefs?.edit()?.putString(KEY_SOURCE, value.name)?.apply()
         }
 
+    var predictiveBackAnimation: PredictiveBackAnimation
+        get() = predictiveBackState
+        set(value) {
+            predictiveBackState = value
+            prefs?.edit()?.putString("predictive_back", value.name)?.apply()
+        }
+
     fun init(ctx: Context) {
         if (prefs != null) return
         val sp = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = sp
         themeModeState = runCatching { ThemeMode.valueOf(sp.getString(KEY_THEME_MODE, null) ?: "") }
             .getOrDefault(ThemeMode.SYSTEM)
-        monetState = sp.getBoolean(KEY_MONET, true)
+        // 旧版本只有 monet_enabled 布尔：迁移到 colorSource
+        val legacyMonet = sp.getBoolean(KEY_MONET, true)
+        colorSourceState = runCatching { ColorSource.valueOf(sp.getString(KEY_COLOR_SOURCE, null) ?: "") }
+            .getOrDefault(if (legacyMonet) ColorSource.WALLPAPER else ColorSource.CUSTOM)
+        seedState = sp.getLong(KEY_SEED, DEFAULT_SEED_ARGB)
         paletteState = runCatching { ThemePaletteStyle.valueOf(sp.getString(KEY_PALETTE, null) ?: "") }
             .getOrDefault(ThemePaletteStyle.TonalSpot)
         specState = runCatching { ThemeColorSpec.valueOf(sp.getString(KEY_SPEC, null) ?: "") }
@@ -106,21 +162,15 @@ object AppSettings {
             ?: Repositories.DEFAULT.id
         sourceState = runCatching { HostOrchestrator.SourceMode.valueOf(sp.getString(KEY_SOURCE, null) ?: "") }
             .getOrDefault(HostOrchestrator.SourceMode.OFFICIAL)
+        predictiveBackState = runCatching { PredictiveBackAnimation.valueOf(sp.getString("predictive_back", null) ?: "") }
+            .getOrDefault(PredictiveBackAnimation.AOSP)
     }
 
     /** 按设置换算成 miuix 的 ColorSchemeMode。 */
-    fun colorSchemeMode(): ColorSchemeMode = if (monetEnabled) {
-        when (themeMode) {
-            ThemeMode.SYSTEM -> ColorSchemeMode.MonetSystem
-            ThemeMode.LIGHT -> ColorSchemeMode.MonetLight
-            ThemeMode.DARK -> ColorSchemeMode.MonetDark
-        }
-    } else {
-        when (themeMode) {
-            ThemeMode.SYSTEM -> ColorSchemeMode.System
-            ThemeMode.LIGHT -> ColorSchemeMode.Light
-            ThemeMode.DARK -> ColorSchemeMode.Dark
-        }
+    fun colorSchemeMode(): ColorSchemeMode = when (themeMode) {
+        ThemeMode.SYSTEM -> ColorSchemeMode.MonetSystem
+        ThemeMode.LIGHT -> ColorSchemeMode.MonetLight
+        ThemeMode.DARK -> ColorSchemeMode.MonetDark
     }
 
     /** 调色板中文名（设置页下拉用）。 */

@@ -15,8 +15,6 @@ import top.yukonga.miuix.kmp.theme.ThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
 
-/** 不跟随壁纸时的默认品牌色（深蓝）。 */
-private val DEFAULT_SEED_COLOR = Color(0xFF3B5BDB)
 
 /**
  * 主题根 —— **莫奈取色**（跟随系统壁纸），与 Praxis / apixiaoyuan 同思路。
@@ -41,9 +39,12 @@ fun MangaHostTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    // 设置页（外观）：主题模式 / 莫奈取色 / 调色板 / 颜色规范
+    // 设置页（外观）—— 对齐 Praxis ThemeSettings：
+    //   mode（深浅）/ colorSource（跟随壁纸 or 自定义品牌色）/ seedColorArgb（品牌色）/
+    //   paletteStyle（调色板）/ colorSpec（颜色规范）。
     val mode = AppSettings.themeMode
-    val monet = AppSettings.monetEnabled
+    val colorSource = AppSettings.colorSource
+    val seedArgb = AppSettings.seedColorArgb
     val palette = AppSettings.paletteStyle
     val spec = AppSettings.colorSpec
     val dark = when (mode) {
@@ -51,19 +52,28 @@ fun MangaHostTheme(
         AppSettings.ThemeMode.LIGHT -> false
         AppSettings.ThemeMode.DARK -> true
     }
-    val controller = remember(dark, mode, monet, palette, spec) {
+    // 取色源：跟随壁纸必须 keyColor = null（否则 miuix 永远不读壁纸，见 KDoc）；
+    // 自定义品牌色才传 seed（Praxis `keyColorOrNull` 同款）。
+    val keyColor = if (colorSource == AppSettings.ColorSource.CUSTOM) Color(seedArgb) else null
+    val controller = remember(dark, mode, colorSource, seedArgb, palette, spec) {
         ThemeController(
-            // ★ 默认 MonetSystem + keyColor=null = 跟随系统壁纸（见上面 KDoc 的源码依据）
             colorSchemeMode = AppSettings.colorSchemeMode(),
-            keyColor = if (monet) null else DEFAULT_SEED_COLOR,
+            keyColor = keyColor,
             colorSpec = spec,
             paletteStyle = palette,
             isDark = dark,
         )
     }
+    // 切主题（settings 变化 → 新 controller）不能销毁子树状态（滚动位置/焦点/动画）：
+    // 用 `movableContentOf` 包成可搬移的组合单元（Praxis `PraxisTheme` 同款）。
+    val preservedContent = remember {
+        androidx.compose.runtime.movableContentOf<@Composable () -> Unit> { content() }
+    }
     // ★ MiuixTheme 在外，MaterialTheme 在内：M3 才读得到 miuix 的色
     MiuixTheme(controller = controller) {
-        MaterialTheme(colorScheme = rememberM3FromMiuix(dark), content = content)
+        MaterialTheme(colorScheme = rememberM3FromMiuix(dark)) {
+            preservedContent()
+        }
     }
 }
 

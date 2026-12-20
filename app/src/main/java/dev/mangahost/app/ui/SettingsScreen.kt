@@ -12,15 +12,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.mangahost.app.core.AppSettings
-import dev.mangahost.app.core.HostOrchestrator
-import dev.mangahost.app.core.Repositories
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.ThemeColorSpec
-import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
 
 /**
  * 设置 Tab（外观 / 关于 / 启动选项；参考 Praxis 的设置页分组结构）。
@@ -35,6 +30,7 @@ import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
 fun SettingsScreen(
     modifier: Modifier = Modifier,
     onOpenAbout: () -> Unit = {},
+    onOpenAppearance: () -> Unit = {},
 ) {
     val topInset = LocalTopBarInset.current
     val bottomLimit = LocalScrollBottomLimit.current
@@ -50,76 +46,17 @@ fun SettingsScreen(
             bottom = 24.dp + bottomLimit,
         ),
     ) {
-        // ── 启动 ──────────────────────────────────────────────
-        item { SmallTitle("启动") }
-        item {
-            Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-                OverlayDropdownPreference(
-                    items = Repositories.ALL.map { it.title },
-                    selectedIndex = Repositories.ALL.indexOfFirst { it.id == AppSettings.selectedRepoId }
-                        .coerceAtLeast(0),
-                    title = "上游仓库",
-                    summary = "选哪个仓库就启哪个服务",
-                    onSelectedIndexChange = { index ->
-                        Repositories.ALL.getOrNull(index)?.let { AppSettings.selectedRepoId = it.id }
-                    },
-                )
-                OverlayDropdownPreference(
-                    items = HostOrchestrator.SourceMode.entries.map { it.label },
-                    selectedIndex = HostOrchestrator.SourceMode.entries.indexOf(AppSettings.sourceMode)
-                        .coerceAtLeast(0),
-                    title = "源",
-                    summary = "上游仓库从官方源或镜像源拉取",
-                    onSelectedIndexChange = { index ->
-                        HostOrchestrator.SourceMode.entries.getOrNull(index)?.let { AppSettings.sourceMode = it }
-                    },
-                )
-            }
-        }
-
         // ── 外观 ──────────────────────────────────────────────
         item { SmallTitle("外观") }
         item {
             Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-                val modes = AppSettings.ThemeMode.entries
-                OverlayDropdownPreference(
-                    items = modes.map { it.label },
-                    selectedIndex = modes.indexOf(AppSettings.themeMode).coerceAtLeast(0),
-                    title = "主题模式",
-                    summary = "跟随系统 / 浅色 / 深色",
-                    onSelectedIndexChange = { index ->
-                        modes.getOrNull(index)?.let { AppSettings.themeMode = it }
-                    },
-                )
-                LiquidSwitchRow(
-                    title = "跟随壁纸取色（莫奈）",
-                    summary = "关闭后使用默认品牌色",
-                    checked = AppSettings.monetEnabled,
-                    onCheckedChange = { AppSettings.monetEnabled = it },
-                )
-                val palettes = ThemePaletteStyle.entries
-                OverlayDropdownPreference(
-                    items = palettes.map { AppSettings.paletteLabel(it) },
-                    selectedIndex = palettes.indexOf(AppSettings.paletteStyle).coerceAtLeast(0),
-                    title = "调色板",
-                    summary = "莫奈取色的配色风格",
-                    onSelectedIndexChange = { index ->
-                        palettes.getOrNull(index)?.let { AppSettings.paletteStyle = it }
-                    },
-                )
-                val specs = ThemeColorSpec.entries
-                OverlayDropdownPreference(
-                    items = specs.map { AppSettings.specLabel(it) },
-                    selectedIndex = specs.indexOf(AppSettings.colorSpec).coerceAtLeast(0),
-                    title = "颜色规范",
-                    summary = "Material 色彩规范版本",
-                    onSelectedIndexChange = { index ->
-                        specs.getOrNull(index)?.let { AppSettings.colorSpec = it }
-                    },
+                ArrowPreference(
+                    title = "外观",
+                    summary = "主题、取色与调色板",
+                    onClick = onOpenAppearance,
                 )
             }
         }
-
         // ── 关于 ──────────────────────────────────────────────
         item { SmallTitle("关于") }
         item {

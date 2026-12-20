@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mangahost.app.core.AppLog
+import dev.mangahost.app.core.Repositories
 import dev.mangahost.app.core.AppSettings
 import dev.mangahost.app.core.HostOrchestrator
 import top.yukonga.miuix.kmp.basic.Button
@@ -58,6 +59,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Pause
 import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.icon.extended.Refresh
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -86,6 +88,29 @@ fun HomePage(modifier: Modifier = Modifier) {
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // ---- 启动选项（上游仓库 / 源）：从设置页移回主页 ----
+            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
+                OverlayDropdownPreference(
+                    items = Repositories.ALL.map { it.title },
+                    selectedIndex = Repositories.ALL.indexOfFirst { it.id == AppSettings.selectedRepoId }
+                        .coerceAtLeast(0),
+                    title = "上游仓库",
+                    summary = "选哪个仓库就启哪个服务",
+                    onSelectedIndexChange = { index ->
+                        Repositories.ALL.getOrNull(index)?.let { AppSettings.selectedRepoId = it.id }
+                    },
+                )
+                OverlayDropdownPreference(
+                    items = HostOrchestrator.SourceMode.entries.map { it.label },
+                    selectedIndex = HostOrchestrator.SourceMode.entries.indexOf(AppSettings.sourceMode)
+                        .coerceAtLeast(0),
+                    title = "源",
+                    summary = "上游仓库从官方源或镜像源拉取",
+                    onSelectedIndexChange = { index ->
+                        HostOrchestrator.SourceMode.entries.getOrNull(index)?.let { AppSettings.sourceMode = it }
+                    },
+                )
+            }
             // ---- 启动 / 停止 ----
             val busy = HostOrchestrator.state is HostOrchestrator.State.Fetching ||
                 HostOrchestrator.state is HostOrchestrator.State.Starting

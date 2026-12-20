@@ -368,7 +368,7 @@ fun <T> FloatingBottomBar(
         items.forEachIndexed { index, item ->
             Column(
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 76.dp)
+                    .defaultMinSize(minWidth = 92.dp)
                     .semantics(mergeDescendants = true) {
                         selected = index == currentIndex
                         role = Role.Tab
