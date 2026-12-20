@@ -183,6 +183,7 @@ object WearableBridge {
                         nodeId = null
                         nodeName = null
                         listenerBound = false
+                        registeredNodeId = null
                         state = if (permissionGranted) ConnState.NO_NODE else ConnState.IDLE
                         AppLog.w(TAG, "connectedNodes 为空（手表未连接或小米运动健康未运行）")
                         return@addOnSuccessListener
@@ -226,9 +227,24 @@ object WearableBridge {
         }
     }
 
+    /**
+     * 已注册监听的节点 id（**同步**标记，防重复注册）。
+     *
+     * 原写法用 Compose 状态 `listenerBound` 当护栏，但它只在 `addListener` 的
+     * onSuccess 回调里才变 true（异步）；期间 resolveNode() 被多次调用（init + watcher + refresh）
+     * 全都能过 `if (listenerBound) return` → addListener 被调 2 次 → 每条手表消息
+     * 回调 2 次（日志里 app_data_ack / hs_pong 全部成对出现）。现在注册前同步占位，
+     * 失败再回滚，使 `addListener` 对同一节点至多一次。
+     */
+    @Volatile
+    private var registeredNodeId: String? = null
+
     private fun bindListener(id: String) {
         val api = messageApi ?: return
-        if (listenerBound) return
+        // 同步护栏：同一节点只注册一次；换节点才重新注册
+        if (registeredNodeId == id) return
+        val prev = registeredNodeId
+        registeredNodeId = id
         try {
             api.addListener(id, messageListener)
                 .addOnSuccessListener {
@@ -239,15 +255,20 @@ object WearableBridge {
                     val msg = e.message ?: ""
                     if (msg.contains("registered")) {
                         listenerBound = true
-                    } else if (isPackageNotInstalled(msg)) {
-                        markPackageMismatch("注册消息监听")
-                    } else if (isSignatureVerifyFailed(msg)) {
-                        markSignatureMismatch("注册消息监听")
                     } else {
-                        AppLog.w(TAG, "注册消息监听失败：$msg")
+                        // 注册失败：回滚占位，允许后续重试
+                        if (registeredNodeId == id) registeredNodeId = prev
+                        if (isPackageNotInstalled(msg)) {
+                            markPackageMismatch("注册消息监听")
+                        } else if (isSignatureVerifyFailed(msg)) {
+                            markSignatureMismatch("注册消息监听")
+                        } else {
+                            AppLog.w(TAG, "注册消息监听失败：$msg")
+                        }
                     }
                 }
         } catch (t: Throwable) {
+            if (registeredNodeId == id) registeredNodeId = prev
             AppLog.w(TAG, "注册消息监听异常：${t.message}")
         }
     }

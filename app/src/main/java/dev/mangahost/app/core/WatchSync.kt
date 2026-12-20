@@ -108,7 +108,15 @@ object WatchSync {
     /** 删除回执的等待超时（每 1s 查一次，最多 20 次）。 */
     private val deleteTimers = HashMap<String, java.util.concurrent.ScheduledFuture<*>>()
 
-    private const val MAX_CHUNK = 32768
+    /**
+     * 分片原始字节上限。
+     *
+     * bandcomic `interconnfetch.js` 声明 32768（base64 后约 43.7K + JSON 外壳，
+     * 仍压在 QAIC 48K 下「待真机验证」）；真机实测 **失败**：
+     * `WearableBridge: 发送失败：sendMessage failed（46406B）` → 大分片直接超限。
+     * 注释自己也写「24K 已实测可行，若失败退回 24576」。这里取 24576。
+     */
+    private const val MAX_CHUNK = 24576
     private const val ACK_WINDOW = 4
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -747,24 +755,57 @@ object WatchSync {
         WearableBridge.send(resp)
         synchronized(fetchLock) { fetchAck[id] = 0 }
         var next = 0
-        while (next < chunkCount) {
+        var lastAck = 0
+        var lastProgressAt = System.currentTimeMillis()
+        var retries = 0
+        while (true) {
             val acked = synchronized(fetchLock) { fetchAck[id] ?: 0 }
-            if (acked < 0) return
-            val window = acked + ACK_WINDOW
-            while (next < chunkCount && next < window) {
+            if (acked < 0) break
+            if (acked >= chunkCount) break
+            if (acked > lastAck) {
+                lastAck = acked
+                lastProgressAt = System.currentTimeMillis()
+                retries = 0
+            }
+            // 窗口 [acked, acked + ACK_WINDOW)；next 已发过但未 ack 的也要算在内
+            val windowEnd = minOf(chunkCount, acked + ACK_WINDOW)
+            // 首次发送：把 next 推进到窗口尾
+            while (next < windowEnd) {
                 val from = next * MAX_CHUNK
                 val to = minOf(from + MAX_CHUNK, bytes.size)
-                val b64 = Base64.encodeToString(bytes.copyOfRange(from, to), Base64.NO_WRAP)
                 val frame = JSONObject().apply {
                     put("tag", "fetch-chunk")
                     put("id", id)
                     put("seq", next)
-                    put("data", b64)
+                    put("data", Base64.encodeToString(bytes.copyOfRange(from, to), Base64.NO_WRAP))
                 }.toString()
                 WearableBridge.send(frame)
                 next++
             }
             Thread.sleep(20)
+            // 看门狗：1.5 秒没有任何 ack 推进 → go-back-N 重发窗口（最多 6 轮）
+            if (System.currentTimeMillis() - lastProgressAt > 1500) {
+                if (retries >= 6) {
+                    log("fetch 分片重发超限，放弃 id=$id acked=$acked/$chunkCount")
+                    break
+                }
+                retries++
+                log("fetch 分片重发（第 $retries 轮）id=$id acked=$acked/$chunkCount")
+                var seq = acked
+                while (seq < windowEnd) {
+                    val from = seq * MAX_CHUNK
+                    val to = minOf(from + MAX_CHUNK, bytes.size)
+                    val frame = JSONObject().apply {
+                        put("tag", "fetch-chunk")
+                        put("id", id)
+                        put("seq", seq)
+                        put("data", Base64.encodeToString(bytes.copyOfRange(from, to), Base64.NO_WRAP))
+                    }.toString()
+                    WearableBridge.send(frame)
+                    seq++
+                }
+                lastProgressAt = System.currentTimeMillis()
+            }
         }
     }
 
