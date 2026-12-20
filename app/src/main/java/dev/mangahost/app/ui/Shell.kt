@@ -34,6 +34,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ContactsBook
 import top.yukonga.miuix.kmp.icon.extended.Home
 import top.yukonga.miuix.kmp.icon.extended.Settings
+import top.yukonga.miuix.kmp.icon.extended.Update
 import top.yukonga.miuix.kmp.nav.core.NavBackStack
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
@@ -45,6 +46,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 enum class MainTab(val title: String) {
     HOME("主页"),
     MANGA("漫画"),
+    SYNC("同步"),
     SETTINGS("设置"),
 }
 
@@ -226,6 +228,7 @@ private fun RootShell(navigator: MangaNavigator) {
                 when (MainTab.entries.getOrElse(page) { MainTab.HOME }) {
                     MainTab.HOME -> HomePage()
                     MainTab.MANGA -> MangaScreen()
+                    MainTab.SYNC -> SyncScreen()
                     MainTab.SETTINGS -> SettingsScreen(
                         onOpenAbout = { navigator.push(MangaRoute.About) },
                         onOpenAppearance = { navigator.push(MangaRoute.Appearance) },
@@ -294,5 +297,6 @@ private fun FallbackBottomBar(
 private fun MainTab.icon(): androidx.compose.ui.graphics.vector.ImageVector = when (this) {
     MainTab.HOME -> MiuixIcons.Home
     MainTab.MANGA -> MiuixIcons.ContactsBook
+    MainTab.SYNC -> MiuixIcons.Update
     MainTab.SETTINGS -> MiuixIcons.Settings
 }
