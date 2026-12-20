@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  翻开的书 —— 自适应图标前景（108dp viewport）。
+  Material adaptive icon 规范：108dp 画布，中心 66dp 安全区（21..87），
+  72dp 可视区（18..90）。图形全部落在 66dp 安全区内。
+  颜色用 #FFFFFF：这是「前景图案」，`<monochrome>` 会把它当 alpha mask，
+  由系统用壁纸取色（MoNet / Material You）染成主题色。
+  书页内孔用 evenOdd 挖空（两页 + 书脊 + 文字线）：
+    · 打开的双页：左页 (23,30)-(52,26)-(52,78)-(23,74) 倾斜上扬
+    · 右页镜像 (56,26)-(85,30)-(85,74)-(56,78)
+    · 中缝留 4dp（52..56）作为书脊槽
+    · 两页内各挖 2 条文字线（evenOdd 内孔）
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 左页（外框 + 文字线内孔：用 evenOdd 两个 path 合成） -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="
+            M52,28 L52,80 L24,76 L24,32 Z
+            M28.5,40 L47,41.5 L47,44.5 L28.5,43 Z
+            M28.5,49 L47,50.5 L47,53.5 L28.5,52 Z
+            M28.5,58 L40,59 L40,62 L28.5,61 Z" />
+    <!-- 右页 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="
+            M56,28 L56,80 L84,76 L84,32 Z
+            M61,41.5 L79.5,40 L79.5,43 L61,44.5 Z
+            M61,50.5 L79.5,49 L79.5,52 L61,53.5 Z
+            M68,59 L79.5,58 L79.5,61 L68,62 Z" />
+</vector>

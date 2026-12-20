@@ -17,7 +17,8 @@
     <application
         android:name=".App"
         android:label="漫画宿主"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
         android:extractNativeLibs="true"
         android:theme="@style/Theme.MangaHost">

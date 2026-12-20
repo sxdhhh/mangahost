@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  莫奈 / 主题图标（Material You themed icon）专用单色层。
+  Android 13+（API 33）的 `<monochrome>` 只取 alpha，颜色由系统用
+  `system_accent1_*`（壁纸取色）填，所以这里只需纯白 #FFFFFF + 形状。
+  形状与 ic_launcher_foreground.xml 完全一致（换色时图标不会跳变）。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="
+            M52,28 L52,80 L24,76 L24,32 Z
+            M28.5,40 L47,41.5 L47,44.5 L28.5,43 Z
+            M28.5,49 L47,50.5 L47,53.5 L28.5,52 Z
+            M28.5,58 L40,59 L40,62 L28.5,61 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="
+            M56,28 L56,80 L84,76 L84,32 Z
+            M61,41.5 L79.5,40 L79.5,43 L61,44.5 Z
+            M61,50.5 L79.5,49 L79.5,52 L61,53.5 Z
+            M68,59 L79.5,58 L79.5,61 L68,62 Z" />
+</vector>
