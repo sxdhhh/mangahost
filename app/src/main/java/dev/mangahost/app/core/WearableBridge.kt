@@ -59,6 +59,13 @@ object WearableBridge {
     /** 唤起手表端用的 hap 链接（`pages/index` 是首页，数据桥在 index.ux 里注册）。 */
     const val WATCH_LAUNCH_URI = "hap://app/$WATCH_PKG/pages/index"
 
+    /**
+     * 手表端「腕上漫画」的签名指纹（AstroBox 本地 API `GET /v2/devices/{id}/quick-apps`
+     * 返回的 `fingerprint` 字段，base64 SHA-1）。小米运动健康要求手机 APK 与手表 RPK
+     * 同指纹，本 App 用自己的 debug 证书签名 → 不一致 → `fingerprint verify failed`。
+     */
+    const val WATCH_FINGERPRINT = "xSuvBPMlHVb9zmvzgpUgdNL+Eao="
+
     /** 连接状态（UI 直接读）。 */
     enum class ConnState { IDLE, NO_PERMISSION, NO_NODE, READY, PKG_MISMATCH, SIG_MISMATCH }
 

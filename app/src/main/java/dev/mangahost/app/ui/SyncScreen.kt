@@ -116,7 +116,10 @@ private fun ConnCard(context: android.content.Context) {
             if (WearableBridge.signatureMismatch) {
                 Hint("包名已对齐（${WearableBridge.hostPackage}），但签名指纹与手表快应用不同：" +
                     "小米运动健康要求手机 APK 与手表 RPK 同签名（fingerprint verify failed）。")
-                Hint("解决办法：用与手表 RPK 相同的证书签名（或改用 AstroBox 的 BLE 通道，它不校验签名）。")
+                Hint("手表端腕上漫画的签名指纹：${WearableBridge.WATCH_FINGERPRINT}。")
+                Hint("可选出路：① 让 AstroBox 里已装好的「腕上漫画同步器」插件走它的 BLE/SPP 通道" +
+                    "（thirdparty.send_message，不经过 xms-wearable，因而没有签名校验）；" +
+                    "② 拿到同签名证书重签 APK；③ 自行重签腕上漫画 RPK（会改动手表端）。")
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
