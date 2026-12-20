@@ -79,12 +79,90 @@ object RepoFetcher {
 
         for (u in candidates) {
             if (fetchOne(ctx, repoId, dir, u)) {
-                RepoStore.markFetched(ctx, repoId)
+                RepoStore.markFetched(ctx, repoId, fetchRemoteSha(repoId, mirror))
                 AppLog.i(TAG, "✓ 仓库拉取成功：$repoId（${dir.absolutePath}）")
                 return dir
             }
         }
         AppLog.e(TAG, "✗ 仓库拉取失败：$repoId（已试 ${candidates.size} 个地址）")
+        return null
+    }
+
+    /**
+     * 启动服务前：检查上游仓库是否更新，有更新就自动拉取。
+     *
+     * 判据：本地 `.fetched` 里记的 commit sha 与远端最新 sha 对比：
+     *  - 未拉取 → 走常规 [ensure]；
+     *  - 远端不可达（断网/限流）→ 直接用本地副本（[ensure] 的幂等分支）；
+     *  - 本地没记过 sha（旧标记）→ 补记当前远端 sha，不重拉；
+     *  - sha 变了 → 删目录重新拉（[ensure] 会走下载），成功后记录新 sha。
+     */
+    fun ensureWithUpdateCheck(ctx: Context, repoId: String, mirror: Boolean = false): File? {
+        val dir = RepoStore.repoDir(ctx, repoId)
+        if (!RepoStore.isFetched(ctx, repoId)) {
+            // 首次：常规范拉取
+            return ensure(ctx, repoId, mirror)
+        }
+        val remote = fetchRemoteSha(repoId, mirror)
+        val local = RepoStore.localSha(ctx, repoId)
+        if (remote == null) {
+            AppLog.w(TAG, "上游更新检查失败（远端不可达），用本地副本：$repoId")
+            return dir
+        }
+        if (local == null) {
+            // 旧标记没记 sha：补记，不重拉
+            RepoStore.updateSha(ctx, repoId, remote)
+            AppLog.i(TAG, "补记上游 sha：$repoId @${remote.take(7)}")
+            return dir
+        }
+        if (local == remote) {
+            AppLog.i(TAG, "上游无更新（${remote.take(7)}），直接用本地：$repoId")
+            return dir
+        }
+        AppLog.i(TAG, "检测到上游更新（${local.take(7)} → ${remote.take(7)}），自动拉取：$repoId")
+        // 删旧目录让 ensure 进入下载分支；失败则保留旧副本（重拉失败回滚）。
+        val backup = File(dir.absolutePath + ".old")
+        if (backup.exists()) backup.deleteRecursively()
+        if (dir.exists()) dir.renameTo(backup)
+        val fetched = ensure(ctx, repoId, mirror)
+        if (fetched != null) {
+            backup.deleteRecursively()
+            RepoStore.updateSha(ctx, repoId, remote)
+            return fetched
+        }
+        // 重拉失败：恢复旧副本
+        if (backup.exists()) {
+            if (dir.exists()) dir.deleteRecursively()
+            backup.renameTo(dir)
+            AppLog.w(TAG, "重拉失败，已恢复旧副本：$repoId")
+        }
+        return if (RepoStore.isFetched(ctx, repoId)) dir else null
+    }
+
+    /** 查询上游分支最新 commit sha（GitHub API；失败返回 null，不抛）。 */
+    private fun fetchRemoteSha(repoId: String, mirror: Boolean): String? {
+        val branches = branchesOf(repoId)
+        val apiBases = buildList {
+            if (mirror) {
+                MIRRORS.forEach { add("$it/https://api.github.com/repos") }
+                add("https://api.github.com/repos")
+            } else {
+                add("https://api.github.com/repos")
+                MIRRORS.forEach { add("$it/https://api.github.com/repos") }
+            }
+        }
+        for (b in branches) {
+            for (base in apiBases) {
+                val url = "$base/$ORG/$repoId/commits/$b"
+                val sha = runCatching {
+                    val text = String(download(url, 20_000))
+                    Regex("\"sha\"\s*:\s*\"([0-9a-f]{40})\"").find(text)?.groupValues?.getOrNull(1)
+                }.onFailure {
+                    AppLog.w(TAG, "查上游 sha 失败（$url）：${it.message}")
+                }.getOrNull()
+                if (!sha.isNullOrEmpty()) return sha
+            }
+        }
         return null
     }
 

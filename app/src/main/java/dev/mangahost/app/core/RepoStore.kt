@@ -27,12 +27,34 @@ object RepoStore {
         return File(dir, MARKER).exists() && dir.listFiles()?.any { it.name != MARKER } == true
     }
 
-    /** 标记已拉取。 */
-    fun markFetched(ctx: Context, repoId: String) {
+    /** 标记已拉取（可附带上游 commit sha，用于启动服务时判断上游是否有更新）。
+     *
+     * 文件格式：`<时间戳毫秒>
+<sha>`；旧标记只有时间戳，[localSha] 返回 null。
+     */
+    fun markFetched(ctx: Context, repoId: String, sha: String? = null) {
         val dir = repoDir(ctx, repoId)
         dir.mkdirs()
-        File(dir, MARKER).writeText(System.currentTimeMillis().toString())
-        AppLog.i(TAG, "已标记拉取：$repoId")
+        val text = if (sha.isNullOrBlank()) System.currentTimeMillis().toString()
+        else System.currentTimeMillis().toString() + "
+" + sha
+        File(dir, MARKER).writeText(text)
+        AppLog.i(TAG, "已标记拉取：$repoId" + (sha?.let { " @${it.take(7)}" } ?: ""))
+    }
+
+    /** 本地记录的上游 commit sha（旧标记 / 未拉取 → null）。 */
+    fun localSha(ctx: Context, repoId: String): String? {
+        val f = File(repoDir(ctx, repoId), MARKER)
+        if (!f.exists()) return null
+        return runCatching {
+            f.readText().lines().getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    /** 只更新 sha（不改变拉取状态）。 */
+    fun updateSha(ctx: Context, repoId: String, sha: String?) {
+        if (!isFetched(ctx, repoId)) return
+        markFetched(ctx, repoId, sha)
     }
 
     /** 删除仓库本地副本。 */

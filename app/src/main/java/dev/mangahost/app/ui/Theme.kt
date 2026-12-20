@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import dev.mangahost.app.core.AppSettings
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -13,6 +14,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
+
+/** 不跟随壁纸时的默认品牌色（深蓝）。 */
+private val DEFAULT_SEED_COLOR = Color(0xFF3B5BDB)
 
 /**
  * 主题根 —— **莫奈取色**（跟随系统壁纸），与 Praxis / apixiaoyuan 同思路。
@@ -37,19 +41,29 @@ fun MangaHostTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    val controller = remember(darkTheme) {
+    // 设置页（外观）：主题模式 / 莫奈取色 / 调色板 / 颜色规范
+    val mode = AppSettings.themeMode
+    val monet = AppSettings.monetEnabled
+    val palette = AppSettings.paletteStyle
+    val spec = AppSettings.colorSpec
+    val dark = when (mode) {
+        AppSettings.ThemeMode.SYSTEM -> darkTheme
+        AppSettings.ThemeMode.LIGHT -> false
+        AppSettings.ThemeMode.DARK -> true
+    }
+    val controller = remember(dark, mode, monet, palette, spec) {
         ThemeController(
-            // ★ MonetSystem + keyColor=null = 跟随系统壁纸（见上面 KDoc 的源码依据）
-            colorSchemeMode = ColorSchemeMode.MonetSystem,
-            keyColor = null,
-            colorSpec = ThemeColorSpec.Spec2025,
-            paletteStyle = ThemePaletteStyle.TonalSpot,
-            isDark = darkTheme,
+            // ★ 默认 MonetSystem + keyColor=null = 跟随系统壁纸（见上面 KDoc 的源码依据）
+            colorSchemeMode = AppSettings.colorSchemeMode(),
+            keyColor = if (monet) null else DEFAULT_SEED_COLOR,
+            colorSpec = spec,
+            paletteStyle = palette,
+            isDark = dark,
         )
     }
     // ★ MiuixTheme 在外，MaterialTheme 在内：M3 才读得到 miuix 的色
     MiuixTheme(controller = controller) {
-        MaterialTheme(colorScheme = rememberM3FromMiuix(darkTheme), content = content)
+        MaterialTheme(colorScheme = rememberM3FromMiuix(dark), content = content)
     }
 }
 

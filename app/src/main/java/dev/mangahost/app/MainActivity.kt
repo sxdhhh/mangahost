@@ -58,40 +58,20 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // 更新中心初始化（需要 BuildConfig 版本号）
+        // 更新中心 / 应用设置初始化（需要 BuildConfig 版本号）
         UpdateCenter.init(applicationContext, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+        dev.mangahost.app.core.AppSettings.init(applicationContext)
 
         setContent {
             MangaHostTheme {
-                // ★ 「引导到最后一页也是，预加载一下主页」：进主界面时后台跑更新检查 + 已拉取列表
-                var mainPreloaded by remember { mutableStateOf(false) }
-                LaunchedEffect(mainPreloaded) {
-                    if (mainPreloaded) {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            runCatching { UpdateCenter.check() }
-                            runCatching { Repositories.ALL.forEach { RepoStore.isFetched(applicationContext, it.id) } }
-                        }
-                    }
-                }
-                LaunchedEffect(Unit) { mainPreloaded = true }
-
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    // 进入主界面：淡入 + 轻微上移
-                    AnimatedContent(
-                        targetState = true,
-                        transitionSpec = {
-                            val enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 24 }
-                            val exit = fadeOut(tween(220))
-                            enter togetherWith exit
-                        },
-                        label = "enter-main",
-                    ) {
-                        MainScreen(
-                            modifier = Modifier.padding(
-                                WindowInsets.systemBars.asPaddingValues()
-                            )
-                        )
-                    }
+                // 壳：AppScaffold（Praxis 同款渐变模糊顶栏）+ 三个 Tab + 悬浮液态玻璃底栏。
+                // 屏幕边缘：enableEdgeToEdge 已开；顶栏/底栏各自吃 inset，
+                // **不给内容层整体 padding**（Praxis 教训：顶部限位会把内容永久裁在顶栏下）。
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
+                ) {
+                    dev.mangahost.app.ui.MangahostShell()
                 }
             }
         }

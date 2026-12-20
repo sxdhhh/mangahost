@@ -25,7 +25,7 @@ import java.io.File
  * 流程：
  * ```
  * 选 repoId
- *   → RepoFetcher.ensure(ctx, repoId)    已拉取则直接返回本地目录（不联网）
+ *   → RepoFetcher.ensureWithUpdateCheck  启动前查上游更新；无更新用本地副本
  *   → node  → NodeRuntime.start(...)   → awaitReady("/config")
  *   → python → PythonRuntime.start(...) → awaitReady("/")
  *   → TunnelManager.start(port)
@@ -88,9 +88,9 @@ object HostOrchestrator {
         stopServices()
         scope.launch {
             try {
-                // ① 拉取（幂等：已拉取直接返回本地目录，不联网）
+                // ① 拉取前先检查上游是否更新（有更新自动拉）；无更新直接用本地
                 state = State.Fetching(repoId)
-                val fetched = RepoFetcher.ensure(ctx, repoId, mirror = mode.mirror)
+                val fetched = RepoFetcher.ensureWithUpdateCheck(ctx, repoId, mirror = mode.mirror)
                 if (fetched == null) {
                     state = State.Failed("拉取失败：$repoId")
                     return@launch
