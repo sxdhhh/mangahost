@@ -28,8 +28,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 本 App 同包名的手表快应用**。
  *
  * 实测日志：`注册消息监听失败：app not installed` / `发送失败：app not installed`
- * （`Status.RESULT_PACKAGE_NOT_INSTALLED`）。因为本 App 包名是 `dev.mangahost.app`，
- * 手表上装的是 `moe.yzf.comic`（腕上漫画）→ 永远投不进去。
+ * （`Status.RESULT_PACKAGE_NOT_INSTALLED`）。当时的本 App 包名是 `dev.mangahost.app`，
+ * 手表上装的是 `moe.yzf.comic`（腕上漫画）→ 投不进去。
+ *
+ * **已解决（2026-12-20）**：`app/build.gradle.kts` 的 `applicationId` 已改为
+ * `moe.yzf.comic`（与手表快应用同包名），`namespace` 保持 `dev.mangahost.app`
+ * 不变（源码包/类名不动）。于是 `ctx.packageName == WATCH_PKG`，SDK 路由命中。
  *
  * 同一结论见 NexioSchedule 的注释：「手表 rpk 与 APK 必须同包名（com.haooz.chedule）
  * 且同签名；签名不符时 sendMessage 失败」。
@@ -42,8 +46,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 1. 不再每 500ms 刷 `hs_ping`（`app not installed` 时立刻停，不浪费时间/电量）；
  * 2. 把 `app not installed` 翻译成可执行提示（[packageMismatch]）；
  * 3. 用 `isWearAppInstalled(WATCH_PKG)` 区分「手表没装腕上漫画」与「包名不匹配」；
- * 4. 保留节点 / 授权 / 监听 / 唤起 / 收发全套能力 —— 一旦手机包名与手表快应用一致
- *    （例如把 applicationId 改为 `moe.yzf.comic`，或装同包名桥接快应用），同一条路直接通。
+ * 4. 保留节点 / 授权 / 监听 / 唤起 / 收发全套能力。
+ *
+ * 若将来改回别的 applicationId，`packageMismatch` 会重新置位并提示。
  */
 object WearableBridge {
     private const val TAG = "WearableBridge"

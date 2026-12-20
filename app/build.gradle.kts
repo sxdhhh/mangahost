@@ -9,7 +9,13 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "dev.mangahost.app"
+        // [2026-12-20] applicationId 必须与手表快应用「腕上漫画」同包名：
+        // xms-wearable 的 MessageApi.sendMessage(nodeId, bytes) 没有包名参数，
+        // 「小米运动健康」按 Binder.getCallingUid() 推出调用方包名、只投递给
+        // 手表上同包名的快应用（否则 Status.RESULT_PACKAGE_NOT_INSTALLED = app not installed）。
+        // 手表端是 moe.yzf.comic（bandcomic/src/manifest.json），所以这里必须同名。
+        // namespace 保持 dev.mangahost.app 不变（源码包/类名不受影响）。
+        applicationId = "moe.yzf.comic"
         minSdk = 28
         targetSdk = 37
         // ★ 2026-12-20：版本号必须随每次 CI 构建递增，否则 UpdateCenter 无法判断更新
