@@ -73,16 +73,24 @@ object DeployedSources {
     suspend fun load(): List<MangaSource> = withContext(Dispatchers.IO) {
         val out = ArrayList<MangaSource>()
         val urls = list()
-        for ((idx, url) in urls.withIndex()) {
+        for (url in urls) {
             val got = runCatching { fetchConfig(url) }.getOrNull() ?: continue
+            val tag = urlTag(url)
             for (src in got) {
-                out.add(src.copy(key = "d${idx}_${src.key}"))
+                out.add(src.copy(key = "d${tag}_${src.key}"))
             }
         }
         if (out.isEmpty()) AppLog.w(TAG, "已部署源暂不可用（全部读取失败）")
         else AppLog.i(TAG, "已部署源就绪：${out.size} 个")
         out
     }
+
+    private fun urlTag(url: String): String = runCatching {
+        java.security.MessageDigest.getInstance("SHA-1")
+            .digest(url.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .take(8)
+    }.getOrDefault(url.hashCode().toUInt().toString(16))
 
     private fun fetchConfig(base: String): List<MangaSource> {
         val text = httpGetText("$base/config") ?: return emptyList()

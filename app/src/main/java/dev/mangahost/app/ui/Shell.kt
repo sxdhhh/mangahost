@@ -41,6 +41,7 @@ import top.yukonga.miuix.kmp.nav.core.NavBackStack
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
 import top.yukonga.miuix.kmp.nav.gesture.PredictiveBackHandler
+import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -101,7 +102,8 @@ fun MangahostShell() {
         backStack = backStack,
         modifier = Modifier.fillMaxSize(),
         onBack = { navigator.pop() },
-        transition = NavTransitions.MiuixDefault,
+        transition = AppTransitions.Open,
+        effects = NavDisplayEffects(dimAmount = 0.6f),
     ) {
         entry<MangaRoute.Root> {
             RootShell(navigator = navigator)
@@ -155,6 +157,16 @@ fun MangahostShell() {
                 onBack = { navigator.pop() },
                 onUploadToWatch = { ids ->
                     if (ids.isNotEmpty()) navigator.push(MangaRoute.Upload(ids))
+                },
+                onOpenDetail = { t ->
+                    navigator.push(
+                        MangaRoute.MangaDetail(
+                            comicId = t.comicId,
+                            sourceKey = t.sourceKey,
+                            title = t.name,
+                            coverUrl = t.coverUrl,
+                        ),
+                    )
                 },
             )
         }

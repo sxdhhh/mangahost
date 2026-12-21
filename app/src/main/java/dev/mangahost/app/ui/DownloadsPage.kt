@@ -76,6 +76,7 @@ import top.yukonga.miuix.kmp.icon.extended.Ok
 fun DownloadsPage(
     onBack: () -> Unit,
     onUploadToWatch: (List<String>) -> Unit,
+    onOpenDetail: (DownloadTask) -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -154,6 +155,8 @@ fun DownloadsPage(
                                 if (selecting) {
                                     val id = t.sourceKey + "|" + t.comicId
                                     selected.value = if (isSel) selected.value - id else selected.value + id
+                                } else {
+                                    onOpenDetail(t)
                                 }
                             },
                             onLongClick = {
@@ -265,12 +268,18 @@ private fun ActiveRow(t: DownloadTask, onPause: () -> Unit) {
                     )
                 }
             }
+            val chapterPct = if (t.totalChapters > 0) (t.doneChapters * 100 / t.totalChapters).coerceIn(0, 100) else 0
+            val pagePct = if (t.totalPages > 0) (t.donePages * 100 / t.totalPages).coerceIn(0, 100) else 0
+            val pct = if (t.totalPages > 0) pagePct else chapterPct
+            val frac = if (t.totalPages > 0) t.donePages.toFloat() / t.totalPages
+                else if (t.totalChapters > 0) t.doneChapters.toFloat() / t.totalChapters else 0f
             LinearProgressIndicator(
-                progress = if (t.totalPages > 0) t.donePages.toFloat() / t.totalPages else 0f,
+                progress = frac.coerceIn(0f, 1f),
                 modifier = Modifier.fillMaxWidth(),
             )
             MiuixText(
-                text = "${t.state.label} · ${t.doneChapters}/${t.totalChapters} 话 · ${t.donePages}/${t.totalPages} 页",
+                text = "${t.state.label} · ${t.doneChapters}/${t.totalChapters} 话 · ${t.donePages}/${t.totalPages} 页 · $pct%" +
+                    if (t.speedKbps > 0) " · ${t.speedKbps} KB/s" else "",
                 fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
@@ -293,11 +302,15 @@ private fun FinishedCard(
         Column {
             Box(Modifier.fillMaxWidth().aspectRatio(0.75f)) {
                 val cover = DownloadStore.localCover(ctx, task.sourceKey, task.comicId)
+                val local = cover.isFile && cover.length() > 0L
                 AsyncImage(
-                    model = ImageCache.request(ctx, if (cover.exists()) cover else task.coverUrl),
+                    model = ImageCache.request(ctx, if (local) cover else task.coverUrl),
                     contentDescription = task.name,
                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    onError = { e ->
+                        dev.mangahost.app.core.AppLog.w("ImageCache", "封面加载失败(${task.comicId}): ${e.result.throwable?.message}")
+                    },
                 )
                 // 选中标记（缩放进入/退出）
                 androidx.compose.animation.AnimatedVisibility(

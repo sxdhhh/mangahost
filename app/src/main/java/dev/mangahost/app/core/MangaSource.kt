@@ -43,21 +43,23 @@ object MangaSourceLoader {
      */
     suspend fun load(baseUrl: String): List<MangaSource>? = withContext(Dispatchers.IO) {
         val base = baseUrl.trimEnd('/')
-        val text = runCatching { httpGetText("$base/config") }.getOrElse { t ->
-            AppLog.w(TAG, "读取 /config 失败：${t.message}")
-            return@withContext null
-        }
         val out = ArrayList<MangaSource>()
-        runCatching {
-            val obj = JSONObject(text)
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val raw = obj.optJSONObject(key) ?: continue
-                val src = parseOne(key, raw, base) ?: continue
-                out.add(src)
-            }
-        }.onFailure { AppLog.w(TAG, "解析 /config 失败：${it.message}") }
+        val text = runCatching { httpGetText("$base/config") }.getOrNull()
+        if (text == null) {
+            AppLog.w(TAG, "读取 /config 失败（继续用已部署源）")
+        } else {
+            runCatching {
+                val obj = JSONObject(text)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val raw = obj.optJSONObject(key) ?: continue
+                    val src = parseOne(key, raw, base) ?: continue
+                    out.add(src)
+                }
+            }.onFailure { AppLog.w(TAG, "解析 /config 失败：${it.message}") }
+        }
+        out.addAll(DeployedSources.load())
         if (out.isEmpty()) null else out
     }
 

@@ -148,9 +148,7 @@ fun MangaScreen(
                     return@collect
                 }
                 state = MangaUiState.Bootstrapping(url)
-                val local = MangaSourceLoader.load(url)
-                val deployed = DeployedSources.load()
-                val sources = (local ?: emptyList()) + deployed
+                val sources = MangaSourceLoader.load(url) ?: emptyList()
                 if (sources.isEmpty()) {
                     state = MangaUiState.NoSource
                     return@collect
@@ -258,7 +256,7 @@ fun MangaScreen(
                 if (!pendingReload) return@LaunchedEffect
                 pendingReload = false
                 val cur = state as? MangaUiState.Ready ?: return@LaunchedEffect
-                val sources = (MangaSourceLoader.load(cur.baseUrl) ?: emptyList()) + DeployedSources.load()
+                val sources = MangaSourceLoader.load(cur.baseUrl) ?: emptyList()
                 if (sources.isNotEmpty()) {
                     val keep = cur.currentKey.takeIf { k -> sources.any { it.key == k } } ?: sources.first().key
                     state = cur.copy(sources = sources, currentKey = keep)
@@ -629,7 +627,7 @@ private fun SharedTransitionScope.MangaResultsPhase(
                             onSubmit(state.query)
                         },
                         leadingIcon = {
-                            Box(Modifier.padding(start = 12.dp, end = 8.dp)) {
+                            Box(Modifier.padding(start = 20.dp, end = 10.dp)) {
                                 Icon(
                                     imageVector = MiuixIcons.Search,
                                     contentDescription = null,
@@ -885,6 +883,9 @@ private fun SharedTransitionScope.MangaCard(
                             model = ImageCache.request(LocalContext.current, item.coverUrl),
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
+                            onError = { e ->
+                                dev.mangahost.app.core.AppLog.w("ImageCache", "封面加载失败(${item.comicId}): ${e.result.throwable?.message}")
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .sharedBounds(

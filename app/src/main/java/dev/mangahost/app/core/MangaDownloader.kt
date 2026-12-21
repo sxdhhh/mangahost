@@ -54,6 +54,11 @@ object MangaDownloader {
     /** 当前进程内正在跑的任务（comicId|sourceKey → Job）。 */
     private val running = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
+    /** 速度统计：最近窗口内入账字节与上次结算时间。 */
+    private val bytesWindow = java.util.concurrent.atomic.AtomicLong(0L)
+    private val windowStart = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+    private val speedKbpsRef = java.util.concurrent.atomic.AtomicInteger(0)
+
     /**
      * 对外可观察的“重复点击不重复入队”判断：
      * [isActive] 为 true 表示该本已有任务在队列/跑。
@@ -192,6 +197,7 @@ object MangaDownloader {
             else -> DownloadTask.State.DONE
         }
         updateState(task, finalState, doneChapters = doneChapters, totalPages = totalPages, donePages = donePages)
+        speedKbpsRef.set(0)
         AppLog.i(TAG, "下载结束：${task.name} → ${finalState.label}")
     }
 
@@ -277,7 +283,15 @@ object MangaDownloader {
         conn.setRequestProperty("User-Agent", "Mozilla/5.0 mangahost")
         try {
             if (conn.responseCode != 200) return null
-            return conn.inputStream.use { it.readBytes() }
+            val bytes = conn.inputStream.use { it.readBytes() }
+            bytesWindow.addAndGet(bytes.size.toLong())
+            val now = System.currentTimeMillis()
+            val start = windowStart.get()
+            if (now - start >= 1000L && windowStart.compareAndSet(start, now)) {
+                val taken = bytesWindow.getAndSet(0L)
+                speedKbpsRef.set((taken / 1024.0 * 1000.0 / (now - start).toDouble()).toInt())
+            }
+            return bytes
         } finally {
             runCatching { conn.disconnect() }
         }
@@ -314,6 +328,7 @@ object MangaDownloader {
                 totalPages = totalPages,
                 donePages = donePages,
                 state = state,
+                speedKbps = speedKbpsRef.get(),
             ),
         )
     }

@@ -24,6 +24,7 @@ data class DownloadTask(
     val donePages: Int = 0,
     val error: String? = null,
     val savedAt: Long = 0L,
+    val speedKbps: Int = 0,
 ) {
     enum class State(val label: String) {
         QUEUED("排队中"),
@@ -80,6 +81,7 @@ object DownloadStore {
                         donePages = o.optInt("donePages", 0),
                         error = o.optString("error", "").ifEmpty { null },
                         savedAt = o.optLong("savedAt", 0L),
+                        speedKbps = o.optInt("speedKbps", 0),
                     ),
                 )
             }
@@ -103,6 +105,7 @@ object DownloadStore {
                     put("donePages", t.donePages)
                     if (t.error != null) put("error", t.error)
                     put("savedAt", t.savedAt)
+                    put("speedKbps", t.speedKbps)
                 },
             )
         }
