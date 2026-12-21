@@ -21,7 +21,7 @@ import java.net.URL
  *
  * ## 源顺序（镜像优先）
  * 公告 `announcement.json`：
- *   1. `https://xsadwsd.kdns.fr/https://raw.githubusercontent.com/...`
+ *   1. `https://ghproxy.io/https://raw.githubusercontent.com/...`
  *   2. `https://ghproxy.net/https://raw.githubusercontent.com/...`
  *   3. `https://gh-proxy.com/https://raw.githubusercontent.com/...`
  *   3. `https://raw.githubusercontent.com/...`（官方兜底）
@@ -49,7 +49,7 @@ object UpdateCenter {
 
     /** 下载/raw 用：xsadwsd 最快放最前（2026-12-21 实测 ~725KB/s）。 */
     private val MIRRORS = listOf(
-        "https://xsadwsd.kdns.fr/",
+        "https://ghproxy.io/",
         "https://ghproxy.net/",
         "https://gh-proxy.com/",
     )

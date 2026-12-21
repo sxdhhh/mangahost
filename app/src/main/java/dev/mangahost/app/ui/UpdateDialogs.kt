@@ -184,7 +184,7 @@ fun UpdateDialog(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (mirror) "镜像源（xsadwsd.kdns.fr 优先）" else "官方源（github.com）",
+                            text = if (mirror) "镜像源（ghproxy.io 优先）" else "官方源（github.com）",
                             style = MiuixTheme.textStyles.body2,
                         )
                     }

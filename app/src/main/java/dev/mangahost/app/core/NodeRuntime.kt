@@ -67,6 +67,15 @@ object NodeRuntime {
      * @param workspaceDir 含 server.js 的目录
      * @param env 额外环境变量（如 ENABLED_SOURCES）
      */
+
+    /** 读 Android 系统 HTTP 代理（`Settings.Global.HTTP_PROXY`，形如 `host:port`）→ `http://host:port`。 */
+    private fun systemProxyUrl(ctx: Context): String? = runCatching {
+        val raw = android.provider.Settings.Global.getString(ctx.contentResolver, android.provider.Settings.Global.HTTP_PROXY)
+        if (raw.isNullOrBlank() || raw == ":0" || raw.startsWith("|")) return null
+        val hostPort = raw.substringBefore("|")
+        if (hostPort.isBlank() || hostPort.startsWith(":")) null else "http://$hostPort"
+    }.getOrNull()
+
     fun start(ctx: Context, workspaceDir: File, env: Map<String, String> = emptyMap()): Boolean {
         if (isRunning) return true
         val exe = nodeExe(ctx)
@@ -102,6 +111,16 @@ object NodeRuntime {
                 put("TZ", java.util.TimeZone.getDefault().id)
                 // NODE_OPTIONS 限制堆，手机内存紧
                 put("NODE_OPTIONS", "--max-old-space-size=256")
+                // vhost 内部 fetch 的超时（默认 8s，开代理时容易 502）→ 放宽到 20s
+                put("NETWORK_TIMEOUT_MS", "20000")
+                // 如果系统设了 HTTP 代理（如 mihomo 的「系统代理」模式），把代理传给 node：
+                // Node 24 的 fetch（undici）默认不读 HTTP_PROXY，要 NODE_USE_ENV_PROXY=1。
+                systemProxyUrl(ctx)?.let { proxy ->
+                    put("HTTP_PROXY", proxy)
+                    put("HTTPS_PROXY", proxy)
+                    put("NO_PROXY", "127.0.0.1,localhost,::1")
+                    put("NODE_USE_ENV_PROXY", "1")
+                }
                 // 用户选定的源清单（官方 / 镜像）
                 for ((k, v) in env) put(k, v)
             }

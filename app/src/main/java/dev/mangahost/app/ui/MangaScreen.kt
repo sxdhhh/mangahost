@@ -572,9 +572,11 @@ private fun SharedTransitionScope.MangaResultsPhase(
         Column(modifier = Modifier.fillMaxSize()) {
         // 顶部固定搜索栏（不参与滚动）
         Row(
+            // 高度必须把 topInset 算进去：先前 height(barHeight) 后又 padding(top=topInset+6)
+            // 是从 44dp 里扣 padding → 内容区高度 ≤ 0 → 搜索栏"透明看不见但能点"。
             modifier = Modifier
                 .fillMaxWidth()
-                .height(barHeight)
+                .height(topInset + barHeight)
                 .padding(top = topInset + 6.dp, start = 8.dp, end = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
