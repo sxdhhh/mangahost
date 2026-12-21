@@ -116,6 +116,17 @@ fun MangahostShell() {
         entry<MangaRoute.Log> {
             LogPage(onBack = { navigator.pop() })
         }
+        entry<MangaRoute.MangaDetail> { route ->
+            MangaDetailPage(
+                comicId = route.comicId,
+                sourceKey = route.sourceKey,
+                title = route.title,
+                coverUrl = route.coverUrl,
+                onBack = { navigator.pop() },
+                onRead = { _, _ -> /* 第 4 轮：进 MangaReader */ },
+                onUploadToWatch = { /* 第 5 轮：进 Upload */ },
+            )
+        }
     }
 }
 
@@ -233,7 +244,19 @@ private fun RootShell(navigator: MangaNavigator) {
             ) { page ->
                 when (MainTab.entries.getOrElse(page) { MainTab.HOME }) {
                     MainTab.HOME -> HomePage()
-                    MainTab.MANGA -> MangaScreen(onGoHome = { mainPagerState.animateToPage(MainTab.HOME.ordinal) })
+                    MainTab.MANGA -> MangaScreen(
+                        onGoHome = { mainPagerState.animateToPage(MainTab.HOME.ordinal) },
+                        onOpenDetail = { item, sourceKey ->
+                            navigator.push(
+                                MangaRoute.MangaDetail(
+                                    comicId = item.comicId,
+                                    sourceKey = sourceKey,
+                                    title = item.title,
+                                    coverUrl = item.coverUrl,
+                                ),
+                            )
+                        },
+                    )
                     MainTab.SYNC -> SyncScreen()
                     MainTab.SETTINGS -> SettingsScreen(
                         onOpenAbout = { navigator.push(MangaRoute.About) },

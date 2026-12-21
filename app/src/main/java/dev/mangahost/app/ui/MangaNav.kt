@@ -32,6 +32,14 @@ sealed interface MangaRoute : NavKey {
     /** 日志页（设置 → 日志，结构对齐 Praxis LogScreen）。 */
     @Serializable
     data object Log : MangaRoute
+    /** 漫画详情页（从搜索结果卡片推进）。 */
+    @Serializable
+    data class MangaDetail(
+        val comicId: String,
+        val sourceKey: String,
+        val title: String,
+        val coverUrl: String,
+    ) : MangaRoute
 }
 
 /**

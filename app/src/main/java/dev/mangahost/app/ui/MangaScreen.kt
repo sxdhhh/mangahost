@@ -127,6 +127,7 @@ sealed interface MangaUiState {
 fun MangaScreen(
     modifier: Modifier = Modifier,
     onGoHome: () -> Unit = {},
+    onOpenDetail: (ComicItem, String) -> Unit = { _, _ -> },
 ) {
     var state by remember { mutableStateOf<MangaUiState>(MangaUiState.NoSource) }
     val scope = rememberCoroutineScope()
@@ -290,6 +291,7 @@ fun MangaScreen(
                             onPickSource = { pickSource = true },
                             onLoadMore = { loadMore() },
                             onRetry = { submitSearch(s.query) },
+                            onOpenDetail = { item -> onOpenDetail(item, s.currentKey) },
                         )
                     }
                     }
@@ -533,6 +535,7 @@ private fun SharedTransitionScope.MangaResultsPhase(
     onPickSource: () -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
+    onOpenDetail: (ComicItem) -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -706,7 +709,7 @@ private fun SharedTransitionScope.MangaResultsPhase(
                             item = item,
                             sharedScope = this@MangaResultsPhase,
                             avs = avs,
-                            onClick = { /* 第 3 轮接详情页 */ },
+                            onClick = { onOpenDetail(item) },
                         )
                     }
                     if (state.loadingMore) {
