@@ -80,7 +80,6 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.ExpandMore
@@ -500,11 +499,14 @@ private fun SharedTransitionScope.MangaSearchPhase(
                         onSubmit(state.query)
                     },
                     leadingIcon = {
-                        Icon(
-                            imageVector = MiuixIcons.Search,
-                            contentDescription = null,
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
+                        Box(Modifier.padding(horizontal = 6.dp)) {
+                            Icon(
+                                imageVector = MiuixIcons.Search,
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     },
                 )
             }
@@ -629,11 +631,12 @@ private fun SharedTransitionScope.MangaResultsPhase(
                             onSubmit(state.query)
                         },
                         leadingIcon = {
-                            Box(Modifier.padding(start = 20.dp, end = 10.dp)) {
+                            Box(Modifier.padding(start = 8.dp, end = 6.dp)) {
                                 Icon(
                                     imageVector = MiuixIcons.Search,
                                     contentDescription = null,
                                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         },
@@ -756,16 +759,49 @@ private fun SearchField(
     value: String,
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    leadingIcon: @Composable (() -> Unit)? = null,
+    leadingIcon: @Composable () -> Unit = {
+        Icon(
+            imageVector = MiuixIcons.Search,
+            contentDescription = null,
+            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.size(20.dp),
+        )
+    },
 ) {
-    TextField(
+    // Material 3 胶囊搜索栏：背景透明（让 AppScaffold 渐变模糊透上来），
+    // 输入文字显式指定颜色，避免 label-as-placeholder 路径吞掉文字。
+    val textColor = MiuixTheme.colorScheme.onSurface
+    androidx.compose.material3.TextField(
         value = value,
         onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(),
-        label = "输入漫画名 / 关键词",
-        useLabelAsPlaceholder = true,
-        singleLine = true,
+        placeholder = {
+            androidx.compose.material3.Text(
+                text = "输入漫画名 / 关键词",
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = 14.sp,
+            )
+        },
         leadingIcon = leadingIcon,
+        singleLine = true,
+        textStyle = androidx.compose.ui.text.TextStyle(
+            color = textColor,
+            fontSize = 15.sp,
+        ),
+        shape = RoundedCornerShape(24.dp),
+        colors = androidx.compose.material3.TextFieldDefaults.colors(
+            focusedContainerColor = Color.Transparent,
+            unfocusedContainerColor = Color.Transparent,
+            disabledContainerColor = Color.Transparent,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent,
+            cursorColor = MiuixTheme.colorScheme.primary,
+            focusedTextColor = textColor,
+            unfocusedTextColor = textColor,
+            focusedPlaceholderColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            unfocusedPlaceholderColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        ),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
             imeAction = ImeAction.Search,
         ),

@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -102,6 +103,7 @@ fun MangaReaderPage(
         },
     ) { _ ->
         val bottomLimit = LocalScrollBottomLimit.current
+        val topInset = LocalTopBarInset.current
         Box(modifier = Modifier.fillMaxSize()) {
             when {
                 error != null && urls.isEmpty() -> Box(
@@ -125,7 +127,7 @@ fun MangaReaderPage(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize().overScrollVertical(),
-                        contentPadding = PaddingValues(top = 0.dp, bottom = bottomLimit + 16.dp),
+                        contentPadding = PaddingValues(top = topInset, bottom = bottomLimit + 16.dp),
                         verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
                         items(count = urls.size, key = { idx -> "$chapter-$idx" }) { idx ->
@@ -179,63 +181,77 @@ private fun ReaderPageImage(
     onRetry: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    var failed by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(true) }
+    // 状态由 Coil 的 painter state 驱动：Loading 画 shimmer，Error 画重试按钮，
+    // 不再用分散的回调布尔值（回调 %s/漏发时动画会凭空消失）。
     var attempt by remember { mutableStateOf(0) }
-
+    var autoRetries by remember { mutableStateOf(0) }
     val shimmer = rememberInfiniteTransition(label = "readerShimmer")
     val alpha by shimmer.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 0.7f,
+        initialValue = 0.25f,
+        targetValue = 0.75f,
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
         label = "readerShimmerAlpha",
     )
-
+    // 新请求实例（attempt 变化 → 重试）；统一 crossfade
+    val req = remember(model, attempt) {
+        ImageRequest.Builder(ctx)
+            .data(model)
+            .crossfade(true)
+            .build()
+    }
+    var state by remember(model, attempt) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(1f / ratio),
         contentAlignment = Alignment.Center,
     ) {
-        if (failed) {
-            IconButton(onClick = {
-                failed = false
-                loading = true
-                attempt++
-                onRetry()
-            }) {
-                Icon(
-                    imageVector = MiuixIcons.Refresh,
-                    contentDescription = "重试",
-                    tint = MiuixTheme.colorScheme.error,
-                )
+        AsyncImage(
+            model = req,
+            contentDescription = "第 ${index + 1} 页",
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier.fillMaxSize(),
+            onState = { st ->
+                state = st
+                when (st) {
+                    is AsyncImagePainter.State.Success -> {
+                        autoRetries = 0
+                        onRatio(st.result.image.width, st.result.image.height)
+                    }
+                    is AsyncImagePainter.State.Error -> {
+                        // 503（本地源限流）自动重试 2 次，仍失败才让用户手动点
+                        if (autoRetries < 2) {
+                            autoRetries++
+                            attempt++
+                        }
+                    }
+                    else -> Unit
+                }
+            },
+        )
+        when (state) {
+            is AsyncImagePainter.State.Error -> {
+                IconButton(onClick = {
+                    autoRetries = 0
+                    attempt++
+                    onRetry()
+                }) {
+                    Icon(
+                        imageVector = MiuixIcons.Refresh,
+                        contentDescription = "重试",
+                        tint = MiuixTheme.colorScheme.error,
+                    )
+                }
             }
-        } else {
-            // 新请求实例（attempt 变化 → 重试）；统一 crossfade
-            val req = remember(model, attempt) {
-                ImageRequest.Builder(ctx)
-                    .data(model)
-                    .crossfade(true)
-                    .build()
-            }
-            AsyncImage(
-                model = req,
-                contentDescription = "第 ${index + 1} 页",
-                contentScale = ContentScale.FillWidth,
-                modifier = Modifier.fillMaxSize(),
-                onLoading = { loading = true },
-                onSuccess = { state ->
-                    loading = false
-                    onRatio(state.result.image.width, state.result.image.height)
-                },
-                onError = { failed = true; loading = false },
-            )
-            // 加载中 shimmer（成功/失败后不画）
-            if (loading) {
+            is AsyncImagePainter.State.Success -> Unit
+            // Loading / Empty：shimmer 占满整块，直到真正出图
+            else -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.35f + 0.35f * alpha)),
+                        .background(
+                            MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f + 0.10f * alpha),
+                        ),
                 )
             }
         }
