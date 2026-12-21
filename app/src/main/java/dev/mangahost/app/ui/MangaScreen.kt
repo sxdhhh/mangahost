@@ -50,6 +50,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -864,8 +866,17 @@ private fun SharedTransitionScope.MangaCard(
     avs: AnimatedVisibilityScope,
     onClick: () -> Unit,
 ) {
+    var cardRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     Card(
-        modifier = Modifier.fillMaxWidth().clickable { onClick() },
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { c ->
+                cardRect = c.boundsInWindow()
+            }
+            .clickable {
+                cardRect?.let { CardAnchor.set(it) }
+                onClick()
+            },
         colors = CardDefaults.defaultColors(),
     ) {
         Column {

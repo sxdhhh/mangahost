@@ -155,6 +155,7 @@ object MangaDownloader {
         }
         val all = (1..detail.totalChapters.coerceAtLeast(1)).toList()
         val chapters = (onlyChapters?.filter { it in all } ?: all).ifEmpty { all }
+        updateState(task, DownloadTask.State.RUNNING, totalChapters = all.size)
         var totalPages = 0
         var donePages = cur.donePages
         var doneChapters = cur.doneChapters
@@ -196,7 +197,7 @@ object MangaDownloader {
             anyFailed -> DownloadTask.State.PARTIAL
             else -> DownloadTask.State.DONE
         }
-        updateState(task, finalState, doneChapters = doneChapters, totalPages = totalPages, donePages = donePages)
+        updateState(task, finalState, doneChapters = doneChapters, totalChapters = all.size, totalPages = totalPages, donePages = donePages)
         speedKbpsRef.set(0)
         AppLog.i(TAG, "下载结束：${task.name} → ${finalState.label}")
     }
@@ -302,6 +303,7 @@ object MangaDownloader {
         base: DownloadTask,
         state: DownloadTask.State,
         doneChapters: Int = base.doneChapters,
+        totalChapters: Int = base.totalChapters,
         totalPages: Int = base.totalPages,
         donePages: Int = base.donePages,
         error: String? = null,
@@ -311,6 +313,7 @@ object MangaDownloader {
             latest.copy(
                 state = state,
                 doneChapters = doneChapters,
+                totalChapters = totalChapters,
                 totalPages = totalPages,
                 donePages = donePages,
                 error = error,

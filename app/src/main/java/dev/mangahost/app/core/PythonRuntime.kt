@@ -147,6 +147,15 @@ object PythonRuntime {
         // 再显式 app.run(host=127.0.0.1, port=$PORT)。
         // （仓库的 app.run 只写在 `if __name__ == "__main__"` 里，被 import 时不执行）
         val bootstrap = buildString {
+            // 图片站（JM 图床）无 UA 会 403：给 requests 的 Session 补默认 UA，源里的裸请求也带。
+            append("import requests as _rq\n")
+            append("_o = _rq.sessions.Session.request\n")
+            append("def _rq_req(self, method, url, **kw):\n")
+            append("    h = dict(kw.get('headers') or {})\n")
+            append("    h.setdefault('User-Agent', 'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36')\n")
+            append("    kw['headers'] = h\n")
+            append("    return _o(self, method, url, **kw)\n")
+            append("_rq.sessions.Session.request = _rq_req\n")
             append("import os, sys; ")
             append("d = os.environ['REPO_DIR']; ")
             append("sys.path.insert(0, d); ")
@@ -171,6 +180,8 @@ object PythonRuntime {
                 put("REPO_DIR", repoDir.absolutePath)
                 put("PYTHONDONTWRITEBYTECODE", "1")
                 put("PYTHONUNBUFFERED", "1")
+                put("IMAGE_GLOBAL_CONCURRENCY", "6")
+                put("IMAGE_CONCURRENCY", "3")
                 // Android 上 locale 只有 C/UTF-8
                 put("LANG", "en_US.UTF-8")
                 for ((k, v) in env) put(k, v)

@@ -34,6 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -293,10 +295,18 @@ private fun FinishedCard(
     onClick: () -> Unit, onLongClick: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    var cardRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .onGloballyPositioned { c -> cardRect = c.boundsInWindow() }
+            .combinedClickable(
+                onClick = {
+                    cardRect?.let { CardAnchor.set(it) }
+                    onClick()
+                },
+                onLongClick = onLongClick,
+            ),
         colors = CardDefaults.defaultColors(),
     ) {
         Column {

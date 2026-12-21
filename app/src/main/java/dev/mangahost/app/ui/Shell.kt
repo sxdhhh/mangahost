@@ -126,7 +126,7 @@ fun MangahostShell() {
         entry<MangaRoute.Log> {
             LogPage(onBack = { navigator.pop() })
         }
-        entry<MangaRoute.MangaDetail> { route ->
+        entry<MangaRoute.MangaDetail>(transition = AppTransitions.DetailOpen) { route ->
             MangaDetailPage(
                 comicId = route.comicId,
                 sourceKey = route.sourceKey,
