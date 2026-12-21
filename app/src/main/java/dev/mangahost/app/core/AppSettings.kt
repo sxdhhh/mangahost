@@ -56,6 +56,14 @@ object AppSettings {
         CUSTOM("自定义色"),
     }
 
+    /** 漫画图片清晰度档位（磁盘缓存上限 1GB，不改质量只改请求宽）。 */
+    enum class ImageClarity(val label: String, val widthPx: Int?) {
+        ORIGINAL("原图", null),
+        HD("高清 (1280)", 1280),
+        MEDIUM("中 (720)", 720),
+        LOW("省流 (480)", 480),
+    }
+
     /** 预测性返回动画档位（先存值；转场行为后续接）。 */
     enum class PredictiveBackAnimation(val label: String) {
         AOSP("系统（AOSP）"),
@@ -73,6 +81,7 @@ object AppSettings {
     private var repoState by mutableStateOf(Repositories.DEFAULT.id)
     private var sourceState by mutableStateOf(HostOrchestrator.SourceMode.OFFICIAL)
     private var predictiveBackState by mutableStateOf(PredictiveBackAnimation.AOSP)
+    private var imageClarityState by mutableStateOf(ImageClarity.HD)
 
     /** 主题模式（跟随系统 / 浅色 / 深色）。 */
     var themeMode: ThemeMode
@@ -135,6 +144,14 @@ object AppSettings {
             prefs?.edit()?.putString(KEY_SOURCE, value.name)?.apply()
         }
 
+    /** 漫画图片清晰度（原图 / 高清1280 / 中720 / 省流480）。 */
+    var imageClarity: ImageClarity
+        get() = imageClarityState
+        set(value) {
+            imageClarityState = value
+            prefs?.edit()?.putString("image_clarity", value.name)?.apply()
+        }
+
     var predictiveBackAnimation: PredictiveBackAnimation
         get() = predictiveBackState
         set(value) {
@@ -164,6 +181,8 @@ object AppSettings {
             .getOrDefault(HostOrchestrator.SourceMode.OFFICIAL)
         predictiveBackState = runCatching { PredictiveBackAnimation.valueOf(sp.getString("predictive_back", null) ?: "") }
             .getOrDefault(PredictiveBackAnimation.AOSP)
+        imageClarityState = runCatching { ImageClarity.valueOf(sp.getString("image_clarity", null) ?: "") }
+            .getOrDefault(ImageClarity.HD)
     }
 
     /** 按设置换算成 miuix 的 ColorSchemeMode。 */

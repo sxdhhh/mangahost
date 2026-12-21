@@ -11,6 +11,10 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         AppLog.init(filesDir)
+        // 漫画：搜索历史 + Coil 3 图片缓存（1GB 磁盘 / maxMemory÷8 内存 / janitor）
+        dev.mangahost.app.core.MangaStore.init(this)
+        runCatching { dev.mangahost.app.core.ImageCache.install(this) }
+            .onFailure { AppLog.w("ImageCache", "初始化失败：${it.message}") }
         AppLog.i("App", "mangahost 启动")
     }
 }

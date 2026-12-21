@@ -20,6 +20,7 @@ navigation-compose = "2.9.0"
 room = "2.8.0"
 ksp = "2.3.12"
 okhttp = "5.1.0"
+coil = "3.7.0"
 retrofit = "3.0.0"
 
 [libraries]
@@ -42,6 +43,8 @@ miuix-nav = { module = "top.yukonga.miuix.kmp:miuix-nav-android", version.ref = 
 miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui-android", version.ref = "miuix" }
 miuix-icons = { module = "top.yukonga.miuix.kmp:miuix-icons-android", version.ref = "miuix" }
 miuix-preference = { module = "top.yukonga.miuix.kmp:miuix-preference-android", version.ref = "miuix" }
+coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
+coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 # --- kyant backdrop（液态玻璃控件；效果基于 RenderEffect → 需 Android 12+） ---
 # 效果顺序固定：colorFilter ⇒ blur ⇒ lens（官方文档）
 kyant-backdrop = { module = "io.github.kyant0:backdrop", version.ref = "kyant-backdrop" }

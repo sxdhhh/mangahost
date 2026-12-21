@@ -106,6 +106,9 @@ dependencies {
     // Kyant backdrop：液态玻璃开关（LiquidToggle，Praxis 同款）+ 形状
     implementation(libs.kyant.backdrop)
     implementation(libs.kyant.shapes)
+    // Coil 3：漫画封面/章节图加载（内存 + 磁盘 LRU，磁盘上限 1GB 在 ImageCache 里配）
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
     // 小米穿戴 SDK（xms-wearable 1.4）：手机经「小米运动健康」与手表 @system.interconnect 通信
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
 }

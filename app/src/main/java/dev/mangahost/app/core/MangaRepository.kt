@@ -1,0 +1,164 @@
+package dev.mangahost.app.core
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/** 搜索结果条目。 */
+data class ComicItem(
+    val comicId: String,
+    val title: String,
+    val coverUrl: String,
+    val pages: Int = 0,
+)
+
+/** 搜索结果（分页）。 */
+data class SearchResult(
+    val page: Int,
+    val hasMore: Boolean,
+    val items: List<ComicItem>,
+)
+
+/** 漫画详情。 */
+data class ComicDetail(
+    val comicId: String,
+    val name: String,
+    val coverUrl: String,
+    val pageCount: Int,
+    val totalChapters: Int,
+    val views: String,
+    val tags: List<String>,
+)
+
+/** 章节图片列表。 */
+data class ChapterImages(
+    val title: String,
+    val urls: List<String>,
+)
+
+/** 漫画源接口（bandcomic 标准协议）。 */
+object MangaRepository {
+    private const val TAG = "MangaRepo"
+
+    /** 搜索。`page` 从 1 开始。 */
+    suspend fun search(src: MangaSource, text: String, page: Int = 1): Result<SearchResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = buildUrl(src, src.searchPath, mapOf(
+                    "text" to URLEncoder.encode(text, "UTF-8"),
+                    "page" to page.toString(),
+                ))
+                val obj = JSONObject(httpGetJson(url))
+                val arr: JSONArray = obj.optJSONArray("results") ?: JSONArray()
+                val items = ArrayList<ComicItem>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val it = arr.optJSONObject(i) ?: continue
+                    val id = it.optString("comic_id", "").ifEmpty { it.optString("item_id", "") }
+                    if (id.isEmpty()) continue
+                    items.add(ComicItem(
+                        comicId = id,
+                        title = it.optString("title", ""),
+                        coverUrl = it.optString("cover_url", it.optString("cover", "")),
+                        pages = it.optInt("pages", 0),
+                    ))
+                }
+                SearchResult(
+                    page = obj.optInt("page", page),
+                    hasMore = obj.optBoolean("has_more", false),
+                    items = items,
+                )
+            }.onFailure { AppLog.w(TAG, "搜索失败（${src.key} · $text）：${it.message}") }
+        }
+
+    /** 详情。 */
+    suspend fun detail(src: MangaSource, comicId: String): Result<ComicDetail> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = buildUrl(src, src.detailPath, mapOf(
+                    "id" to URLEncoder.encode(comicId, "UTF-8"),
+                ))
+                val obj = JSONObject(httpGetJson(url))
+                val tags = ArrayList<String>()
+                obj.optJSONArray("tags")?.let { t ->
+                    for (i in 0 until t.length()) {
+                        val v = t.optString(i, "").trim()
+                        if (v.isNotEmpty()) tags.add(v)
+                    }
+                }
+                val totalChapters = obj.optInt("total_chapters", 1).coerceAtLeast(1)
+                ComicDetail(
+                    comicId = obj.optString("item_id", comicId).ifEmpty { comicId },
+                    name = obj.optString("name", "").ifEmpty { "未命名" },
+                    coverUrl = obj.optString("cover", ""),
+                    pageCount = obj.optInt("page_count", 0),
+                    totalChapters = totalChapters,
+                    views = obj.optString("views", ""),
+                    tags = tags,
+                )
+            }.onFailure { AppLog.w(TAG, "详情失败（${src.key} · $comicId）：${it.message}") }
+        }
+
+    /** 章节图片。`chapter` 从 1 开始。 */
+    suspend fun chapterImages(src: MangaSource, comicId: String, chapter: Int): Result<ChapterImages> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = buildUrl(src, src.photoPath, mapOf(
+                    "id" to URLEncoder.encode(comicId, "UTF-8"),
+                    "chapter" to chapter.toString(),
+                ))
+                val obj = JSONObject(httpGetJson(url))
+                val arr: JSONArray = obj.optJSONArray("images") ?: JSONArray()
+                val urls = ArrayList<String>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val it = arr.optJSONObject(i) ?: continue
+                    // 兼容：images[] 既可能是 {url} 对象，也可能直接是字符串
+                    val u = it.optString("url", "")
+                    if (u.startsWith("http://") || u.startsWith("https://")) urls.add(u)
+                }
+                if (urls.isEmpty()) {
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i, "")
+                        if (s.startsWith("http://") || s.startsWith("https://")) urls.add(s)
+                    }
+                }
+                // 相对 URL → 拼 apiUrl
+                val fixed = urls.map { u -> if (u.startsWith("http")) u else src.apiUrl + u }
+                ChapterImages(
+                    title = obj.optString("title", ""),
+                    urls = fixed,
+                )
+            }.onFailure { AppLog.w(TAG, "章节图失败（${src.key} · $comicId · 第$chapter话）：${it.message}") }
+        }
+
+    /**
+     * 拼 URL：把模板中的 `<key>` 全部替换成 value，再拼到 `src.apiUrl` 后面。
+     * （bandcomic `buildSourceUrl` 同口径：仅替换模板占位，不另加 query 参数。）
+     */
+    private fun buildUrl(src: MangaSource, template: String, values: Map<String, String>): String {
+        var path = template
+        for ((k, v) in values) path = path.replace("<$k>", v)
+        return src.apiUrl.trimEnd('/') + path
+    }
+
+    private fun httpGetJson(url: String): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8000
+            readTimeout = 20000
+            requestMethod = "GET"
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Accept-Encoding", "identity")
+            setRequestProperty("User-Agent", "Mozilla/5.0 mangahost")
+        }
+        try {
+            val code = conn.responseCode
+            if (code != 200) throw RuntimeException("HTTP $code")
+            return conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+        } finally {
+            conn.disconnect()
+        }
+    }
+}

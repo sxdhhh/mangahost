@@ -31,11 +31,15 @@ object AppLog {
         SYNC("同步", "腕上漫画通道 / 握手 / 源下发 / 书架 / 封面 / 删除"),
         ASTROBOX("astrabox", "AstroBox 本地 API：配对 / 设备 / 上传 / 安装"),
         APPCALL("appcall", "App 启动与 UI 交互调用"),
+        POST("post", "上传 / 下载 / 手表投递"),
+        COMIC_PREVIEW("preview", "漫画搜索 / 详情 / 封面 / 章节图缓存"),
     }
 
     /** 按 tag 的默认归属（未显式传 category 时用）。 */
     fun categoryForTag(tag: String): Category = when (tag) {
         "WearableBridge", "WatchSync" -> Category.SYNC
+        "Download", "Upload" -> Category.POST
+        "MangaRepo", "ImageCache" -> Category.COMIC_PREVIEW
         "AstroBoxApi", "AstroBox" -> Category.ASTROBOX
         "App", "UI" -> Category.APPCALL
         "Host", "NodeRuntime", "PythonRuntime", "Tunnel", "Forwarder",
