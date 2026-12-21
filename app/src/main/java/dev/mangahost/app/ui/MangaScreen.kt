@@ -77,7 +77,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -431,7 +431,7 @@ private fun MangaBootstrapping() {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                LinearProgressIndicator(modifier = Modifier.width(120.dp))
+                LinearWavyProgressIndicator(modifier = Modifier.width(120.dp))
                 MiuixText(
                     "正在读取源配置…",
                     fontSize = 13.sp,
@@ -666,7 +666,7 @@ private fun SharedTransitionScope.MangaResultsPhase(
             state.loading && state.results.isEmpty() -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        LinearProgressIndicator(modifier = Modifier.width(120.dp))
+                        LinearWavyProgressIndicator(modifier = Modifier.width(120.dp))
                         Spacer(Modifier.height(10.dp))
                         MiuixText("搜索中…", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     }
@@ -742,7 +742,7 @@ private fun SharedTransitionScope.MangaResultsPhase(
                     if (state.loadingMore) {
                         item(span = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine) {
                             Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                                LinearProgressIndicator(modifier = Modifier.width(100.dp))
+                                LinearWavyProgressIndicator(modifier = Modifier.width(100.dp))
                             }
                         }
                     }

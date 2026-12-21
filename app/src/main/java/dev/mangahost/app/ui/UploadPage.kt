@@ -37,7 +37,7 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -161,8 +161,8 @@ fun UploadPage(
                             text = if (snap.running) "上传中：${snap.title}" else if (snap.finished) "已结束" else "未开始",
                             fontSize = 14.sp, fontWeight = FontWeight.Medium,
                         )
-                        LinearProgressIndicator(
-                            progress = if (snap.totalPages > 0) snap.donePages.toFloat() / snap.totalPages else 0f,
+                        LinearWavyProgressIndicator(
+                            progress = { if (snap.totalPages > 0) snap.donePages.toFloat() / snap.totalPages else 0f },
                             modifier = Modifier.fillMaxWidth(),
                         )
                         MiuixText(

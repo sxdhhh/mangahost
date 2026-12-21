@@ -38,7 +38,7 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -235,8 +235,8 @@ fun AstroBoxPage(onBack: () -> Unit) {
                                 )
                             }
                             if (rpkDownloading) {
-                                LinearProgressIndicator(
-                                    progress = rpkProgress,
+                                LinearWavyProgressIndicator(
+                                    progress = { rpkProgress },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -269,8 +269,8 @@ fun AstroBoxPage(onBack: () -> Unit) {
                                 MiuixText(queueMsg, fontSize = 12.sp)
                             }
                             if (queueRunning) {
-                                LinearProgressIndicator(
-                                    progress = queueProgress,
+                                LinearWavyProgressIndicator(
+                                    progress = { queueProgress },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }

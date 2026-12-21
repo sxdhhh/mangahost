@@ -61,7 +61,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Download
@@ -299,8 +299,8 @@ fun MangaDetailPage(
                 if (t != null && (t.state == DownloadTask.State.RUNNING || t.state == DownloadTask.State.QUEUED)) {
                     item(key = "progress") {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
-                            LinearProgressIndicator(
-                                progress = if (t.totalPages > 0) t.donePages.toFloat() / t.totalPages else 0f,
+                            LinearWavyProgressIndicator(
+                                progress = { if (t.totalPages > 0) t.donePages.toFloat() / t.totalPages else 0f },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             MiuixText(
