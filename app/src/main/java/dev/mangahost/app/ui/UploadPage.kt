@@ -34,6 +34,7 @@ import dev.mangahost.app.core.WearableBridge
 import dev.mangahost.app.core.WatchSync
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
@@ -59,6 +60,7 @@ fun UploadPage(
     var currentKey by remember { mutableStateOf("") }
     var uploadSource by remember { mutableStateOf(true) }
     var showPicker by remember { mutableStateOf(false) }
+    var uploadRes by remember { mutableStateOf(WatchUploader.resolution) }
     val snap = WatchUploader.snapshot
     val logs = WatchUploader.logs
 
@@ -125,6 +127,21 @@ fun UploadPage(
                             MiuixText("· $id", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                         }
                     }
+                }
+            }
+            // 上传分辨率
+            item {
+                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), colors = CardDefaults.defaultColors()) {
+                    OverlayDropdownPreference(
+                        items = WatchUploader.Resolution.entries.map { it.label },
+                        selectedIndex = uploadRes.ordinal,
+                        title = "上传分辨率",
+                        summary = uploadRes.label + (uploadRes.widthPx?.let { " · 宽 ${it}px" } ?: " · 不缩放"),
+                        onSelectedIndexChange = { idx ->
+                            uploadRes = WatchUploader.Resolution.entries[idx]
+                            WatchUploader.resolution = uploadRes
+                        },
+                    )
                 }
             }
             // 先下发源配置

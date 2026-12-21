@@ -127,17 +127,32 @@ fun DownloadsPage(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             MiuixText("下载中 (${active.size})", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             active.forEach { t ->
-                                ActiveRow(t, onPause = {
-                                    if (t.state == DownloadTask.State.PAUSED) {
-                                        // 继续：重新入队（load 是 suspend，必须走协程）
-                                        scope.launch {
-                                            val base = (dev.mangahost.app.core.HostOrchestrator.state as? dev.mangahost.app.core.HostOrchestrator.State.Ready)?.localUrl ?: ""
-                                            val src = dev.mangahost.app.core.MangaSourceLoader.load(base)?.firstOrNull { it.key == t.sourceKey }
-                                            if (src != null) MangaDownloader.enqueue(ctx, src, t.comicId, t.name, t.coverUrl)
+                                val key = t.sourceKey + "|" + t.comicId
+                                val isSel = key in selected.value
+                                ActiveRow(
+                                    t = t,
+                                    selecting = selecting,
+                                    selected = isSel,
+                                    onClick = {
+                                        if (selecting) {
+                                            selected.value = if (isSel) selected.value - key else selected.value + key
                                         }
-                                    } else MangaDownloader.pause(t.comicId, t.sourceKey)
-                                    tasks = DownloadStore.tasks()
-                                })
+                                    },
+                                    onLongClick = {
+                                        if (!selecting) selecting = true
+                                        selected.value = selected.value + key
+                                    },
+                                    onPause = {
+                                        if (t.state == DownloadTask.State.PAUSED) {
+                                            scope.launch {
+                                                val base = (dev.mangahost.app.core.HostOrchestrator.state as? dev.mangahost.app.core.HostOrchestrator.State.Ready)?.localUrl ?: ""
+                                                val src = dev.mangahost.app.core.MangaSourceLoader.load(base)?.firstOrNull { it.key == t.sourceKey }
+                                                if (src != null) MangaDownloader.enqueue(ctx, src, t.comicId, t.name, t.coverUrl)
+                                            }
+                                        } else MangaDownloader.pause(t.comicId, t.sourceKey)
+                                        tasks = DownloadStore.tasks()
+                                    },
+                                )
                             }
                         }
                     }
@@ -198,7 +213,7 @@ fun DownloadsPage(
                     ) {
                         Button(onClick = {
                             // 删除确认（只对可删项）
-                            val first = finished.firstOrNull { (it.sourceKey + "|" + it.comicId) in selected.value }
+                            val first = tasks.firstOrNull { (it.sourceKey + "|" + it.comicId) in selected.value }
                             pendingDelete = first
                         }, modifier = Modifier.weight(1f)) {
                             MiuixText("删除", fontSize = 13.sp)
@@ -235,7 +250,11 @@ fun DownloadsPage(
             Button(
                 onClick = {
                     val keys = selected.value
-                    finished.filter { (it.sourceKey + "|" + it.comicId) in keys }.forEach { task ->
+                    tasks.filter { (it.sourceKey + "|" + it.comicId) in keys }.forEach { task ->
+                        // 下载中的任务先取消，避免协程继续写盘
+                        if (task.state == DownloadTask.State.RUNNING || task.state == DownloadTask.State.QUEUED || task.state == DownloadTask.State.PAUSED) {
+                            MangaDownloader.pause(task.comicId, task.sourceKey)
+                        }
                         DownloadStore.comicDir(ctx, task.sourceKey, task.comicId).deleteRecursively()
                         DownloadStore.remove(task.comicId, task.sourceKey)
                     }
@@ -254,11 +273,35 @@ fun DownloadsPage(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ActiveRow(t: DownloadTask, onPause: () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
+private fun ActiveRow(
+    t: DownloadTask,
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onClick: () -> Unit = {},
+    onLongClick: () -> Unit = {},
+    onPause: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        colors = CardDefaults.defaultColors(),
+    ) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (selecting) {
+                    Box(
+                        Modifier.padding(end = 8.dp).size(20.dp).clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) {
+                            Icon(MiuixIcons.Ok, contentDescription = "已选", tint = MiuixTheme.colorScheme.onPrimary, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
                 MiuixText(t.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 IconButton(onClick = onPause) {
                     Icon(
@@ -270,17 +313,15 @@ private fun ActiveRow(t: DownloadTask, onPause: () -> Unit) {
                     )
                 }
             }
-            val chapterPct = if (t.totalChapters > 0) (t.doneChapters * 100 / t.totalChapters).coerceIn(0, 100) else 0
-            val pagePct = if (t.totalPages > 0) (t.donePages * 100 / t.totalPages).coerceIn(0, 100) else 0
-            val pct = if (t.totalPages > 0) pagePct else chapterPct
-            val frac = if (t.totalPages > 0) t.donePages.toFloat() / t.totalPages
-                else if (t.totalChapters > 0) t.doneChapters.toFloat() / t.totalChapters else 0f
+            // 进度条以「页」为单位（totalPages 在阶段一先汇总，开场即知分母）
+            val frac = if (t.totalPages > 0) t.donePages.toFloat() / t.totalPages else 0f
+            val pct = (frac * 100).toInt().coerceIn(0, 100)
             LinearProgressIndicator(
                 progress = frac.coerceIn(0f, 1f),
                 modifier = Modifier.fillMaxWidth(),
             )
             MiuixText(
-                text = "${t.state.label} · ${t.doneChapters}/${t.totalChapters} 话 · ${t.donePages}/${t.totalPages} 页 · $pct%" +
+                text = "${t.state.label} · ${t.donePages}/${t.totalPages} 页 · $pct%" +
                     if (t.speedKbps > 0) " · ${t.speedKbps} KB/s" else "",
                 fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )

@@ -157,18 +157,17 @@ object MangaDownloader {
         val chapters = (onlyChapters?.filter { it in all } ?: all).ifEmpty { all }
         updateState(task, DownloadTask.State.RUNNING, totalChapters = all.size)
         var totalPages = 0
-        var donePages = cur.donePages
-        var doneChapters = cur.doneChapters
+        var donePages = 0
+        var doneChapters = 0
         var anyFailed = false
-
         // 封面（可选，失败不阻塞）
         if (task.coverUrl.isNotEmpty()) {
             runCatching { downloadCover(app, task, task.coverUrl) }
         }
-
-        // 章节并发（每本最多 MAX_CHAPTERS 章）；进度用 Mutex 聚合，避免并发写乱序
         val chapterSem = Semaphore(MAX_CHAPTERS)
         val progressLock = Mutex()
+        // ── 阶段一：先拿齐所有章节的图片列表 → 汇总总页数（进度条以页为单位，开场即有分母）
+        val pageLists = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
         coroutineScope {
             chapters.map { ch ->
                 async {
@@ -178,13 +177,39 @@ object MangaDownloader {
                         if (images == null) {
                             progressLock.withLock { anyFailed = true }
                             AppLog.w(TAG, "章节列表失败：${task.name} 第 $ch 话")
-                            return@withPermit
+                        } else {
+                            pageLists[ch] = images.urls
                         }
-                        progressLock.withLock { totalPages += images.urls.size }
-                        val ok = downloadChapterPages(app, task, ch, images.urls)
+                    }
+                }
+            }.awaitAll()
+        }
+        if (isCancelled(task)) return
+        totalPages = pageLists.values.sumOf { it.size }
+        updateState(
+            task, DownloadTask.State.RUNNING,
+            doneChapters = doneChapters, totalChapters = all.size,
+            totalPages = totalPages, donePages = donePages,
+        )
+        // ── 阶段二：逐页下载，每页完成即回调刷新（页级进度）
+        var lastWrite = 0L
+        coroutineScope {
+            pageLists.entries.map { (ch, urls) ->
+                async {
+                    chapterSem.withPermit {
+                        if (isCancelled(task)) return@withPermit
+                        val ok = downloadChapterPages(app, task, ch, urls) {
+                            progressLock.withLock {
+                                donePages++
+                                val now = System.currentTimeMillis()
+                                if (now - lastWrite >= 200L || donePages >= totalPages) {
+                                    lastWrite = now
+                                    updateProgress(task, doneChapters, totalPages, donePages)
+                                }
+                            }
+                        }
                         progressLock.withLock {
                             if (ok > 0) doneChapters++ else anyFailed = true
-                            donePages += ok
                             updateProgress(task, doneChapters, totalPages, donePages)
                         }
                     }
@@ -211,9 +236,10 @@ object MangaDownloader {
         out.writeBytes(bytes)
     }
 
-    /** 下载一章的全部页面（最多 3 并发）。返回成功页数。 */
+    /** 下载一章的全部页面（最多 3 并发）。返回成功页数；每成功一页回调 [onPageDone]。 */
     private suspend fun downloadChapterPages(
         app: Context, task: DownloadTask, chapter: Int, urls: List<String>,
+        onPageDone: suspend () -> Unit = {},
     ): Int {
         if (urls.isEmpty()) return 0
         val dir = DownloadStore.chapterDir(app, task.sourceKey, task.comicId, chapter)
@@ -224,7 +250,9 @@ object MangaDownloader {
                 async {
                     pageSem.withPermit {
                         if (isCancelled(task)) return@withPermit 0
-                        if (downloadPage(app, task, chapter, idx + 1, url)) 1 else 0
+                        val ok = downloadPage(app, task, chapter, idx + 1, url)
+                        if (ok) onPageDone()
+                        if (ok) 1 else 0
                     }
                 }
             }.awaitAll()

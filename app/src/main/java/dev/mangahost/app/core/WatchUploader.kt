@@ -1,7 +1,10 @@
 package dev.mangahost.app.core
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Base64
+import java.io.ByteArrayOutputStream
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -33,6 +36,14 @@ import kotlin.coroutines.resume
  * 逐片停等（不用滑窗 wchunks）；单条 JSON ≤ 24KB：原始片 16KB（base64 后 ~21.3KB）。
  */
 object WatchUploader {
+    /** 上传分辨率：上传前按目标宽度缩放并重编码 JPEG（降低手表端解析/落盘压力、减少分片数）。 */
+    enum class Resolution(val label: String, val widthPx: Int?) {
+        ORIGINAL("原图", null),
+        W1080("1080p", 1080),
+        W720("720p", 720),
+        W480("480p", 480),
+    }
+    var resolution: Resolution by mutableStateOf(Resolution.W720)
     private const val TAG = "Upload"
     private const val CHUNK_BYTES = 16 * 1024
     private const val ACK_TIMEOUT_MS = 5000L
@@ -161,7 +172,7 @@ object WatchUploader {
             put("mode", "single")
             put("files", JSONArray(files))
         }
-        return doUpload(ctx, detail, images, sessionId, header, files, isMulti = false)
+        return doUpload(ctx, src, detail, images, sessionId, header, files, isMulti = false)
     }
 
     // ── multi（多章：chapters[].name = "<num>　<名>"）──
@@ -175,6 +186,7 @@ object WatchUploader {
         if (chapters.isEmpty()) { addLog("没有任何可上传章节：${detail.name}"); return false }
         val chJson = JSONArray()
         val allFiles = ArrayList<Pair<String, String>>()  // (fileKey, url)
+        val allSources = ArrayList<Triple<Int, Int, String>>()  // (chapter, pageIndex, url)
         for ((num, ci) in chapters) {
             val chapName = num.toString() + "　" + (ci.title.ifBlank { "第${num}章" })
             val files = ci.urls.indices.map { (it + 1).toString() }
@@ -185,7 +197,10 @@ object WatchUploader {
                 put("pageCount", ci.urls.size)
                 put("files", JSONArray(files))
             })
-            ci.urls.forEachIndexed { i, u -> allFiles.add((chapName + "/" + (i + 1)) to u) }
+            ci.urls.forEachIndexed { i, u ->
+                allFiles.add((chapName + "/" + (i + 1)) to u)
+                allSources.add(Triple(num, i, u))
+            }
         }
         val header = JSONObject().apply {
             put("type", "import_comic_header")
@@ -194,31 +209,55 @@ object WatchUploader {
             put("mode", "multi")
             put("chapters", chJson)
         }
-        return doUploadFiles(detail, allFiles, sessionId, header)
+        return doUploadFiles(ctx, detail, allFiles, sessionId, header) { idx, _ ->
+            val (ch, page, _) = allSources[idx]
+            DownloadStore.localPage(ctx, src.key, detail.comicId, ch, page)
+        }
     }
 
     private suspend fun doUpload(
-        ctx: Context, detail: ComicDetail, images: ChapterImages, sessionId: String,
+        ctx: Context, src: MangaSource, detail: ComicDetail, images: ChapterImages, sessionId: String,
         header: JSONObject, files: List<String>, isMulti: Boolean,
     ): Boolean {
         val all = images.urls.mapIndexed { i, u -> files[i] to u }
-        return doUploadFiles(detail, all, sessionId, header)
+        return doUploadFiles(ctx, detail, all, sessionId, header) { idx, _ ->
+            if (idx < all.size) DownloadStore.localPage(ctx, src.key, detail.comicId, 1, idx) else null
+        }
     }
 
-    /** 发 header → 等 ack（重发 3 次）→ 逐文件逐片停等 → done → 等 result。 */
+    /**
+     * 已下载漫画直接读本地文件上传（[DownloadStore.localPage] 命中就发，不访问网络）。
+     *
+     * @param ctx Android Context（本地文件读取必需）
+     */
     private suspend fun doUploadFiles(
-        detail: ComicDetail, allFiles: List<Pair<String, String>>, sessionId: String, header: JSONObject,
+        ctx: Context, detail: ComicDetail, allFiles: List<Pair<String, String>>, sessionId: String, header: JSONObject,
+        localPageAt: ((Int, Int) -> java.io.File?)? = null,
     ): Boolean {
         val name = detail.name
         // ① header + ack
         if (!sendHeaderWithAck(sessionId, header)) { addLog("header 无 ack（${detail.name}）"); return false }
         // ② 分片
         var donePages = 0
+        var localHits = 0
+        var remoteHits = 0
         val total = allFiles.size
-        for ((fileKey, url) in allFiles) {
+        for ((index, item) in allFiles.withIndex()) {
             if (!snapshot.running) return false
-            val bytes = fetchBytes(url)
+            val (fileKey, url) = item
+            // 本地已下载优先：直接读本地文件（不再走云端重新拉取）
+            val localFile = localPageAt?.invoke(index, allFiles.size)
+            var bytes = localFile?.takeIf { it.isFile && it.length() > 0L }?.let { f ->
+                runCatching { f.readBytes() }.getOrNull()
+            }
+            if (bytes != null) localHits++ else remoteHits++
+            if (bytes == null) {
+                bytes = fetchBytes(url)
+            }
             if (bytes == null) { addLog("下载失败：$fileKey"); continue }
+            // 上传前按选择的分辨率缩放并重编码（降低手表端解析峰值）
+            val shrunk = shrinkToWidth(bytes, resolution.widthPx)
+            if (shrunk != null) bytes = shrunk
             val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
             val totalChunks = (b64.length + CHUNK_BYTES - 1) / CHUNK_BYTES
             var ok = true
@@ -240,6 +279,7 @@ object WatchUploader {
                 snapshot = snapshot.copy(donePages = donePages, totalPages = total)
             }
         }
+        addLog("图片来源：本地 $localHits 页 / 云端 $remoteHits 页 · 分辨率 ${resolution.label}")
         // ③ done + result
         val done = JSONObject().apply {
             put("type", "import_comic_done")
@@ -306,4 +346,28 @@ object WatchUploader {
             try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else null } finally { runCatching { c.disconnect() } }
         }.getOrNull()
     }
+
+    /** 上传前按目标宽度等比缩放并重编码 JPEG（85）；不需要或失败返回 null（用原字节）。 */
+    private fun shrinkToWidth(bytes: ByteArray, targetW: Int?): ByteArray? {
+        if (targetW == null) return null
+        return runCatching {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            val w = opts.outWidth
+            val h = opts.outHeight
+            if (w <= 0 || h <= 0 || w <= targetW) return@runCatching null
+            val scale = targetW.toFloat() / w
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                ?: return@runCatching null
+            val scaled = Bitmap.createScaledBitmap(
+                bmp, targetW, (h * scale).toInt().coerceAtLeast(1), true,
+            )
+            val bos = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 85, bos)
+            if (scaled !== bmp) scaled.recycle()
+            bmp.recycle()
+            bos.toByteArray().takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
 }
