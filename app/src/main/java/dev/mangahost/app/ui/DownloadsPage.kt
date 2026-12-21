@@ -217,38 +217,35 @@ fun DownloadsPage(
         }
     }
 
-    pendingDelete?.let { t ->
-        WindowDialog(
-            show = true,
-            title = "删除下载",
-            summary = "确定删除「${t.name}」的本地文件与记录？",
-            onDismissRequest = { pendingDelete = null },
-            content = {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { pendingDelete = null }, modifier = Modifier.weight(1f)) {
-                        MiuixText("取消", fontSize = 14.sp)
+    AppDialog(
+        visible = pendingDelete != null,
+        title = "删除下载",
+        summary = "确定删除「${pendingDelete?.name ?: ""}」的本地文件与记录？",
+        onDismissRequest = { pendingDelete = null },
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = { pendingDelete = null }, modifier = Modifier.weight(1f)) {
+                MiuixText("取消", fontSize = 14.sp)
+            }
+            Button(
+                onClick = {
+                    val keys = selected.value
+                    finished.filter { (it.sourceKey + "|" + it.comicId) in keys }.forEach { task ->
+                        DownloadStore.comicDir(ctx, task.sourceKey, task.comicId).deleteRecursively()
+                        DownloadStore.remove(task.comicId, task.sourceKey)
                     }
-                    Button(
-                        onClick = {
-                            val keys = selected.value
-                            finished.filter { (it.sourceKey + "|" + it.comicId) in keys }.forEach { task ->
-                                DownloadStore.comicDir(ctx, task.sourceKey, task.comicId).deleteRecursively()
-                                DownloadStore.remove(task.comicId, task.sourceKey)
-                            }
-                            pendingDelete = null
-                            selected.value = emptySet()
-                            selecting = false
-                            tasks = DownloadStore.tasks()
-                        },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            color = MiuixTheme.colorScheme.error,
-                            contentColor = MiuixTheme.colorScheme.onError,
-                        ),
-                    ) { MiuixText("删除", fontSize = 14.sp) }
-                }
-            },
-        )
+                    pendingDelete = null
+                    selected.value = emptySet()
+                    selecting = false
+                    tasks = DownloadStore.tasks()
+                },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    color = MiuixTheme.colorScheme.error,
+                    contentColor = MiuixTheme.colorScheme.onError,
+                ),
+            ) { MiuixText("删除", fontSize = 14.sp) }
+        }
     }
 }
 

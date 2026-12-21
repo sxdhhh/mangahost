@@ -145,36 +145,33 @@ private fun ComicList() {
             }
         }
     }
-    // 删除二次确认（miuix WindowDialog，关闭也有动画：先 show=false 再清 pending）
-    var dialogShow by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(pendingDelete?.id) {
-        dialogShow = pendingDelete != null || dialogShow
-    }
-    pendingDelete?.let { target ->
-        WindowDialog(
-            show = true,
-            title = "删除漫画",
-            summary = "确定从设备删除「${target.name}」？\n该漫画的本地文件与索引都会移除。",
-            onDismissRequest = { WatchSync.deleteStatus = "已取消" },
-            content = {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { pendingDelete = null }, modifier = Modifier.weight(1f)) {
-                        MiuixText("取消", fontSize = 14.sp)
-                    }
-                    Button(
-                        onClick = {
-                            WatchSync.deleteComic(target.id, target.name)
-                            pendingDelete = null
-                        },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            color = MiuixTheme.colorScheme.error,
-                            contentColor = MiuixTheme.colorScheme.onError,
-                        ),
-                    ) { MiuixText("删除", fontSize = 14.sp) }
-                }
-            },
-        )
+    // 删除二次确认（AppDialog：关闭有完整的 miuix 退出动画）
+    AppDialog(
+        visible = pendingDelete != null,
+        title = "删除漫画",
+        summary = pendingDelete?.let { "确定从设备删除「${it.name}」？\n该漫画的本地文件与索引都会移除。" } ?: "",
+        onDismissRequest = {
+            pendingDelete = null
+            WatchSync.deleteStatus = "已取消"
+        },
+    ) {
+        val target = pendingDelete
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = { pendingDelete = null }, modifier = Modifier.weight(1f)) {
+                MiuixText("取消", fontSize = 14.sp)
+            }
+            Button(
+                onClick = {
+                    if (target != null) WatchSync.deleteComic(target.id, target.name)
+                    pendingDelete = null
+                },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    color = MiuixTheme.colorScheme.error,
+                    contentColor = MiuixTheme.colorScheme.onError,
+                ),
+            ) { MiuixText("删除", fontSize = 14.sp) }
+        }
     }
 }
 
@@ -279,30 +276,31 @@ private fun SourceList() {
             }
         }
     }
-    pendingDelete?.let { target ->
-        WindowDialog(
-            show = true,
-            title = "删除漫画源",
-            summary = "确定从设备删除源「${target.key}」？\n不会清除已下载的漫画、历史与 Cookie。",
-            onDismissRequest = { WatchSync.deleteStatus = "已取消" },
-            content = {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { pendingDelete = null }, modifier = Modifier.weight(1f)) {
-                        MiuixText("取消", fontSize = 14.sp)
-                    }
-                    Button(
-                        onClick = {
-                            WatchSync.deleteSource(target.key)
-                            pendingDelete = null
-                        },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            color = MiuixTheme.colorScheme.error,
-                            contentColor = MiuixTheme.colorScheme.onError,
-                        ),
-                    ) { MiuixText("删除", fontSize = 14.sp) }
-                }
-            },
-        )
+    AppDialog(
+        visible = pendingDelete != null,
+        title = "删除漫画源",
+        summary = pendingDelete?.let { "确定从设备删除源「${it.key}」？\n不会清除已下载的漫画、历史与 Cookie。" } ?: "",
+        onDismissRequest = {
+            pendingDelete = null
+            WatchSync.deleteStatus = "已取消"
+        },
+    ) {
+        val target = pendingDelete
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = { pendingDelete = null }, modifier = Modifier.weight(1f)) {
+                MiuixText("取消", fontSize = 14.sp)
+            }
+            Button(
+                onClick = {
+                    if (target != null) WatchSync.deleteSource(target.key)
+                    pendingDelete = null
+                },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    color = MiuixTheme.colorScheme.error,
+                    contentColor = MiuixTheme.colorScheme.onError,
+                ),
+            ) { MiuixText("删除", fontSize = 14.sp) }
+        }
     }
 }

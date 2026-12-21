@@ -169,28 +169,26 @@ fun DebugPage(onBack: () -> Unit) {
         }
     }
 
-    pendingCrash?.let { kind ->
-        WindowDialog(
-            show = true,
-            title = "闪退测试",
-            summary = "这会立刻让应用崩溃，随后进入崩溃守卫页。确定继续？",
-            onDismissRequest = { pendingCrash = null },
-            content = {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { pendingCrash = null }, modifier = Modifier.weight(1f)) {
-                        MiuixText("取消", fontSize = 14.sp)
-                    }
-                    Button(
-                        onClick = {
-                            pendingCrash = null
-                            triggerCrash(kind)
-                        },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                    ) { MiuixText("确定", fontSize = 14.sp) }
-                }
-            },
-        )
+    AppDialog(
+        visible = pendingCrash != null,
+        title = "闪退测试",
+        summary = "这会立刻让应用崩溃，随后进入崩溃守卫页。确定继续？",
+        onDismissRequest = { pendingCrash = null },
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = { pendingCrash = null }, modifier = Modifier.weight(1f)) {
+                MiuixText("取消", fontSize = 14.sp)
+            }
+            Button(
+                onClick = {
+                    val kind = pendingCrash
+                    pendingCrash = null
+                    if (kind != null) triggerCrash(kind)
+                },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) { MiuixText("确定", fontSize = 14.sp) }
+        }
     }
 }
 

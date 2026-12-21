@@ -218,7 +218,8 @@ private fun RootShell(navigator: MangaNavigator) {
             title = selectedTab.title,
             modifier = Modifier.fillMaxSize(),
             topBarActions = {
-                if (selectedTab == MainTab.HOME) {
+                // 下载入口在「漫画」Tab 的顶栏（用户：下载不是在主页，是在漫画页）
+                if (selectedTab == MainTab.MANGA) {
                     IconButton(onClick = { navigator.push(MangaRoute.Downloads) }) {
                         Icon(
                             imageVector = MiuixIcons.Download,

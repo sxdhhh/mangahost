@@ -10,7 +10,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import java.net.HttpURLConnection
@@ -21,7 +23,8 @@ import java.net.URL
  *
  * ## 并发
  * - 整本：同时最多 2 本（[MAX_BOOKS]）
- * - 章节内图片：最多 3 并发（[MAX_PAGES]）
+ * - 章：每本同时抓 2 章（[MAX_CHAPTERS]）
+ * - 章节内图片：最多 4 并发（[MAX_PAGES]）
  * - 单页重试 3 次，指数退避 400 / 800 / 1600ms
  *
  * ## 落盘
@@ -41,7 +44,8 @@ import java.net.URL
 object MangaDownloader {
     private const val TAG = "Download"
     private const val MAX_BOOKS = 2
-    private const val MAX_PAGES = 3
+    private const val MAX_CHAPTERS = 2
+    private const val MAX_PAGES = 4
     private const val MAX_RETRY = 3
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -156,19 +160,30 @@ object MangaDownloader {
             runCatching { downloadCover(app, task, task.coverUrl) }
         }
 
-        for (ch in chapters) {
-            if (isCancelled(task)) return
-            val images = MangaRepository.chapterImages(src, task.comicId, ch).getOrNull()
-            if (images == null) {
-                anyFailed = true
-                AppLog.w(TAG, "章节列表失败：${task.name} 第 $ch 话")
-                continue
-            }
-            totalPages += images.urls.size
-            val ok = downloadChapterPages(app, task, ch, images.urls)
-            if (ok > 0) doneChapters++ else anyFailed = true
-            donePages += ok
-            updateProgress(task, doneChapters, totalPages, donePages)
+        // 章节并发（每本最多 MAX_CHAPTERS 章）；进度用 Mutex 聚合，避免并发写乱序
+        val chapterSem = Semaphore(MAX_CHAPTERS)
+        val progressLock = Mutex()
+        coroutineScope {
+            chapters.map { ch ->
+                async {
+                    chapterSem.withPermit {
+                        if (isCancelled(task)) return@withPermit
+                        val images = MangaRepository.chapterImages(src, task.comicId, ch).getOrNull()
+                        if (images == null) {
+                            progressLock.withLock { anyFailed = true }
+                            AppLog.w(TAG, "章节列表失败：${task.name} 第 $ch 话")
+                            return@withPermit
+                        }
+                        progressLock.withLock { totalPages += images.urls.size }
+                        val ok = downloadChapterPages(app, task, ch, images.urls)
+                        progressLock.withLock {
+                            if (ok > 0) doneChapters++ else anyFailed = true
+                            donePages += ok
+                            updateProgress(task, doneChapters, totalPages, donePages)
+                        }
+                    }
+                }
+            }.awaitAll()
         }
         if (isCancelled(task)) return
         val finalState = when {

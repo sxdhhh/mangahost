@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
@@ -300,48 +301,45 @@ fun MangaScreen(
                 }
             }
 
-            if (pickSource) {
-                SourcePickerDialog(
-                    sources = s.sources,
-                    currentKey = s.currentKey,
-                    onDismiss = { pickSource = false },
-                    onPick = { key ->
-                        pickSource = false
-                        selectSource(key)
-                    },
-                )
-            }
-            pendingDeleteHistory?.let { kw ->
-                WindowDialog(
-                    show = true,
-                    title = "删除历史",
-                    summary = "确定删除搜索历史「$kw」？",
-                    onDismissRequest = { pendingDeleteHistory = null },
-                    content = {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Button(
-                                onClick = { pendingDeleteHistory = null },
-                                modifier = Modifier.weight(1f),
-                            ) { MiuixText("取消", fontSize = 14.sp) }
-                            Button(
-                                onClick = {
-                                    MangaStore.removeHistory(kw)
-                                    pendingDeleteHistory = null
-                                    val cur = state as? MangaUiState.Ready
-                                    if (cur != null) state = cur.copy(history = MangaStore.history())
-                                },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(
-                                    color = MiuixTheme.colorScheme.error,
-                                    contentColor = MiuixTheme.colorScheme.onError,
-                                ),
-                            ) { MiuixText("删除", fontSize = 14.sp) }
-                        }
-                    },
-                )
+            SourcePickerDialog(
+                visible = pickSource,
+                sources = s.sources,
+                currentKey = s.currentKey,
+                onDismiss = { pickSource = false },
+                onPick = { key ->
+                    pickSource = false
+                    selectSource(key)
+                },
+            )
+            AppDialog(
+                visible = pendingDeleteHistory != null,
+                title = "删除历史",
+                summary = "确定删除搜索历史「${pendingDeleteHistory ?: ""}」？",
+                onDismissRequest = { pendingDeleteHistory = null },
+            ) {
+                val kw = pendingDeleteHistory ?: ""
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = { pendingDeleteHistory = null },
+                        modifier = Modifier.weight(1f),
+                    ) { MiuixText("取消", fontSize = 14.sp) }
+                    Button(
+                        onClick = {
+                            MangaStore.removeHistory(kw)
+                            pendingDeleteHistory = null
+                            val cur = state as? MangaUiState.Ready
+                            if (cur != null) state = cur.copy(history = MangaStore.history())
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            color = MiuixTheme.colorScheme.error,
+                            contentColor = MiuixTheme.colorScheme.onError,
+                        ),
+                    ) { MiuixText("删除", fontSize = 14.sp) }
+                }
             }
         }
     }
@@ -350,7 +348,7 @@ fun MangaScreen(
 // ───────────────────────── NoSource ─────────────────────────
 @Composable
 private fun MangaNoSource(onGoHome: () -> Unit) {
-    AppScaffold(title = "漫画") { _ ->
+    run {
         val topInset = LocalTopBarInset.current
         val bottomLimit = LocalScrollBottomLimit.current
         Box(
@@ -402,7 +400,7 @@ private fun MangaNoSource(onGoHome: () -> Unit) {
 // ───────────────────────── Bootstrapping ─────────────────────────
 @Composable
 private fun MangaBootstrapping() {
-    AppScaffold(title = "漫画") { _ ->
+    run {
         val topInset = LocalTopBarInset.current
         Box(
             modifier = Modifier
@@ -444,7 +442,7 @@ private fun SharedTransitionScope.MangaSearchPhase(
     val bottomLimit = LocalScrollBottomLimit.current
     var expandedHistory by remember { mutableStateOf<String?>(null) }
 
-    AppScaffold(title = "漫画") { _ ->
+    run {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -758,21 +756,32 @@ private fun SearchField(
 private fun SourceButton(state: MangaUiState.Ready, onPickSource: () -> Unit) {
     val multi = state.sources.size > 1
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .then(if (multi) Modifier.clickable { onPickSource() } else Modifier)
+            .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(
+        // 源名 + 下箭头：整块可点击（多源时），单源时纯展示。
+        // 不用 TextButton（minWidth/minHeight 会让文字居中 + 图标被推偏 → 错位）。
+        MiuixText(
             text = state.current?.name ?: state.currentKey,
-            onClick = { if (multi) onPickSource() },
-            enabled = multi,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (multi) MiuixTheme.colorScheme.primary
+            else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         if (multi) {
+            Spacer(Modifier.width(2.dp))
             Icon(
                 imageVector = MiuixIcons.ExpandMore,
                 contentDescription = "切换源",
-                tint = MiuixTheme.colorScheme.onSurface,
-                modifier = Modifier.width(18.dp).height(18.dp),
+                tint = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
             )
         }
     }
@@ -891,37 +900,37 @@ private fun SharedTransitionScope.MangaCard(
 // ───────────────────────── 源切换弹窗 ─────────────────────────
 @Composable
 private fun SourcePickerDialog(
+    visible: Boolean,
     sources: List<MangaSource>,
     currentKey: String,
     onDismiss: () -> Unit,
     onPick: (String) -> Unit,
 ) {
-    WindowDialog(
-        show = true,
+    AppDialog(
+        visible = visible,
         title = "选择漫画源",
         onDismissRequest = onDismiss,
-        content = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                sources.forEach { src ->
-                    val selected = src.key == currentKey
-                    Button(
-                        onClick = { onPick(src.key) },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = if (selected) ButtonDefaults.buttonColorsPrimary()
-                        else ButtonDefaults.buttonColors(),
-                    ) {
-                        MiuixText(
-                            text = src.name,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            sources.forEach { src ->
+                val selected = src.key == currentKey
+                Button(
+                    onClick = { onPick(src.key) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = if (selected) ButtonDefaults.buttonColorsPrimary()
+                    else ButtonDefaults.buttonColors(),
+                ) {
+                    MiuixText(
+                        text = src.name,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
-        },
-    )
+        }
+    }
 }

@@ -6,7 +6,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 
 /** 搜索结果条目。 */
 data class ComicItem(
@@ -49,7 +48,7 @@ object MangaRepository {
         withContext(Dispatchers.IO) {
             runCatching {
                 val url = buildUrl(src, src.searchPath, mapOf(
-                    "text" to URLEncoder.encode(text, "UTF-8"),
+                    "text" to enc(text),
                     "page" to page.toString(),
                 ))
                 val obj = JSONObject(httpGetJson(url))
@@ -79,7 +78,7 @@ object MangaRepository {
         withContext(Dispatchers.IO) {
             runCatching {
                 val url = buildUrl(src, src.detailPath, mapOf(
-                    "id" to URLEncoder.encode(comicId, "UTF-8"),
+                    "id" to enc(comicId),
                 ))
                 val obj = JSONObject(httpGetJson(url))
                 val tags = ArrayList<String>()
@@ -107,7 +106,7 @@ object MangaRepository {
         withContext(Dispatchers.IO) {
             runCatching {
                 val url = buildUrl(src, src.photoPath, mapOf(
-                    "id" to URLEncoder.encode(comicId, "UTF-8"),
+                    "id" to enc(comicId),
                     "chapter" to chapter.toString(),
                 ))
                 val obj = JSONObject(httpGetJson(url))
@@ -133,6 +132,30 @@ object MangaRepository {
                 )
             }.onFailure { AppLog.w(TAG, "章节图失败（${src.key} · $comicId · 第${chapter}话）：${it.message}") }
         }
+
+
+    /**
+     * 路径段编码：等价于 JS `encodeURIComponent`。
+     *
+     * 不能用 [java.net.URLEncoder]：它把空格编成 `+`，而 URL path 里 Flask/Werkzeug
+     * 不会把 `+` 还原成空格（只有 query 会），且它会把 `~` 编成 `%7E`。
+     * bandcomic 手表端用 `encodeURIComponent`，手机端要 1:1 对齐。
+     */
+    private fun enc(value: String): String {
+        val sb = StringBuilder(value.length + 16)
+        for (b in value.toByteArray(Charsets.UTF_8)) {
+            val c = b.toInt() and 0xFF
+            val ch = c.toChar()
+            if (ch.isLetterOrDigit() && c < 128 || ch in "-_.!~*'()") {
+                sb.append(ch)
+            } else {
+                sb.append('%')
+                sb.append("0123456789ABCDEF"[c shr 4])
+                sb.append("0123456789ABCDEF"[c and 15])
+            }
+        }
+        return sb.toString()
+    }
 
     /**
      * 拼 URL：把模板中的 `<key>` 全部替换成 value，再拼到 `src.apiUrl` 后面。

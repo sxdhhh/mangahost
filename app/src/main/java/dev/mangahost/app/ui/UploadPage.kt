@@ -203,21 +203,19 @@ fun UploadPage(
         }
     }
 
-    if (showPicker) {
-        WindowDialog(
-            show = true, title = "选择源",
-            onDismissRequest = { showPicker = false },
-            content = {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    sources.forEach { s ->
-                        Button(
-                            onClick = { currentKey = s.key; showPicker = false },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = if (s.key == currentKey) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors(),
-                        ) { MiuixText(s.name, fontSize = 14.sp) }
-                    }
-                }
-            },
-        )
+    AppDialog(
+        visible = showPicker,
+        title = "选择源",
+        onDismissRequest = { showPicker = false },
+    ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            sources.forEach { s ->
+                Button(
+                    onClick = { currentKey = s.key; showPicker = false },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = if (s.key == currentKey) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors(),
+                ) { MiuixText(s.name, fontSize = 14.sp) }
+            }
+        }
     }
 }
