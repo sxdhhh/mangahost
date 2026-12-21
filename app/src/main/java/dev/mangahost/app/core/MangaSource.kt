@@ -64,7 +64,7 @@ object MangaSourceLoader {
     /** 单条解析 + 校验；不合法返回 null（静默过滤）。 */
     private fun parseOne(key: String, raw: JSONObject, base: String): MangaSource? {
         if (key.isBlank() || key.trim() != key || key.length > 80 || key in RESERVED) return null
-        if (key.contains('/') || key.contains('\')) return null
+        if (key.contains('/') || key.contains('\\')) return null
         val name = raw.optString("name", "").trim()
         if (name.isEmpty()) return null
         val apiRaw = raw.optString("apiUrl", "").trim()
@@ -90,7 +90,7 @@ object MangaSourceLoader {
     /** 路径必须 `/` 开头、非 `//`，且包含必需的占位符（bandcomic `validateSourceConfig` 同口径）。 */
     private fun validPath(path: String, required: List<String>): Boolean {
         if (path.isEmpty() || !path.startsWith("/") || path.startsWith("//")) return false
-        if (path.contains('\') || path.any { it.isWhitespace() }) return false
+        if (path.contains('\\') || path.any { it.isWhitespace() }) return false
         return required.all { path.contains("<$it>") }
     }
 

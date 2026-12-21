@@ -176,7 +176,7 @@ object WatchUploader {
         val chJson = JSONArray()
         val allFiles = ArrayList<Pair<String, String>>()  // (fileKey, url)
         for ((num, ci) in chapters) {
-            val chapName = num.toString() + "　" + (ci.title.ifBlank { "第$num章" })
+            val chapName = num.toString() + "　" + (ci.title.ifBlank { "第${num}章" })
             val files = ci.urls.indices.map { (it + 1).toString() }
             chJson.put(JSONObject().apply {
                 put("chapterNum", num)

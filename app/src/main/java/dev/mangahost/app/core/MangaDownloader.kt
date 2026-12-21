@@ -33,7 +33,7 @@ import java.net.URL
  * ```
  *
  * ## 断点续传
- * 已存在且 `length() > 0` 的图片直接跳过；`.tmp/*.part` 残留重试时覆盖。
+ * 已存在且 `length() > 0` 的图片直接跳过；`.tmp` 下的 `.part` 残留重试时覆盖。
  *
  * ## 重启续跑
  * [resumePending] 在 App.onCreate 调：把 [DownloadTask.State.RUNNING] 写回 QUEUED 重新入队。
@@ -232,7 +232,7 @@ object MangaDownloader {
             }
         }.onFailure { lastErr = it }
         if (lastErr != null) {
-            AppLog.w(TAG, "写入失败 ${task.name} 第$chapter话 第$pageNo页：${lastErr?.message}")
+            AppLog.w(TAG, "写入失败 ${task.name} 第${chapter}话 第${pageNo}页：${lastErr?.message}")
             return false
         }
         return true

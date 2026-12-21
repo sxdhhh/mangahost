@@ -131,7 +131,7 @@ object MangaRepository {
                     title = obj.optString("title", ""),
                     urls = fixed,
                 )
-            }.onFailure { AppLog.w(TAG, "章节图失败（${src.key} · $comicId · 第$chapter话）：${it.message}") }
+            }.onFailure { AppLog.w(TAG, "章节图失败（${src.key} · $comicId · 第${chapter}话）：${it.message}") }
         }
 
     /**

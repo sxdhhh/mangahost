@@ -69,7 +69,7 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    needs: rpk
+    # 不再 needs: rpk —— rpk 与 apk 两个 job 并发编译（节省一个完整 rpk 构建的时间）
     steps:
       - uses: actions/checkout@v4
 
@@ -133,13 +133,33 @@ jobs:
           echo "发布版本：$name (versionCode $code)"
 
       - name: Build release APK (R8/minify)
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        run: ./gradlew assembleRelease --stacktrace --build-cache
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: mangahost-release
           path: app/build/outputs/apk/release/*.apk
+
+  release:
+    runs-on: ubuntu-latest
+    needs: [rpk, build]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version.properties
+        id: ver
+        run: |
+          name=$(grep '^versionName=' version.properties | cut -d= -f2 | tr -d ' \r')
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "发布版本：$name"
+
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: mangahost-release
+          path: apk
+
       - name: Download RPK artifact
         uses: actions/download-artifact@v4
         with:
@@ -172,7 +192,7 @@ jobs:
           tag_name: ${{ steps.rel.outputs.tag }}
           name: ${{ steps.rel.outputs.is_pre == 'true' && format('[预发布] MangaHost {0}', steps.ver.outputs.name) || format('MangaHost {0}', steps.ver.outputs.name) }}
           files: |
-            app/build/outputs/apk/release/*.apk
+            apk/*.apk
             rpk/moe.yzf.comic.rpk
             rpk/moe.yzf.comic.rpk.sha256
           generate_release_notes: true
