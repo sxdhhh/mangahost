@@ -134,7 +134,7 @@ fun MangaDetailPage(
     ) { _ ->
         val topInset = LocalTopBarInset.current
         val bottomLimit = LocalScrollBottomLimit.current
-        SharedTransitionLayout {
+        WithSharedScope {
             val sts = this
             LazyColumn(
                 modifier = Modifier.fillMaxSize().overScrollVertical(),

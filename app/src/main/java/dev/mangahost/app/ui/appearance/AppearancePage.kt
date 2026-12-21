@@ -177,7 +177,7 @@ private fun AppearanceContent() {
                     labelOf = { it.label },
                     onSelect = { AppSettings.predictiveBackAnimation = it },
                 )
-                Hint("当前仅记录档位；转场行为与 miuix NavDisplay 的预测性返回接线的下一轮接入。")
+                Hint("AOSP / miuix 默认：横向滑动；缩放移出 / 经典缩放：新页缩放淡入，下层缩小平移并压暗蒙版。")
             }
         }
         item { Spacer(Modifier.height(24.dp)) }

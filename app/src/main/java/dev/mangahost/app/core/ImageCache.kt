@@ -40,9 +40,10 @@ object ImageCache {
         val dir = cacheDir(ctx)
         dir.mkdirs()
         val maxMem = (Runtime.getRuntime().maxMemory() / 8).coerceAtLeast(16L * 1024L * 1024L)
+        val client = okHttpClient()
         return ImageLoader.Builder(ctx)
             .components {
-                add(OkHttpNetworkFetcherFactory())
+                add(OkHttpNetworkFetcherFactory(callFactory = { client }))
             }
             .diskCache {
                 DiskCache.Builder()
@@ -109,5 +110,28 @@ object ImageCache {
         val w = AppSettings.imageClarity.widthPx
         if (w != null) b.size(w)
         return b.build()
+    }
+
+    /** 图片请求 OkHttp：loopback 直连（绕过系统代理 / mihomo 系统代理模式）。 */
+    private fun okHttpClient(): okhttp3.OkHttpClient {
+        val defaultSelector = java.net.ProxySelector.getDefault()
+        val selector = object : java.net.ProxySelector() {
+            override fun select(uri: java.net.URI): List<java.net.Proxy> {
+                val host = uri.host ?: return defaultSelector?.select(uri) ?: emptyList()
+                if (host == "127.0.0.1" || host == "localhost" || host == "::1") {
+                    return listOf(java.net.Proxy.NO_PROXY)
+                }
+                return defaultSelector?.select(uri) ?: emptyList()
+            }
+
+            override fun connectFailed(uri: java.net.URI?, sa: java.net.SocketAddress?, ioe: java.io.IOException?) {
+                defaultSelector?.connectFailed(uri, sa, ioe)
+            }
+        }
+        return okhttp3.OkHttpClient.Builder()
+            .proxySelector(selector)
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
     }
 }

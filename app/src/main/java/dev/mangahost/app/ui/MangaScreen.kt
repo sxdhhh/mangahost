@@ -263,7 +263,7 @@ fun MangaScreen(
                 }
             }
 
-            SharedTransitionLayout {
+            WithSharedScope {
                 val sharedScope = this
                 // 搜索框共享元素：Search ⇄ Results
                 AnimatedContent(
@@ -888,10 +888,10 @@ private fun SharedTransitionScope.MangaCard(
                             },
                             modifier = Modifier
                                 .fillMaxSize()
-                                .sharedBounds(
-                                    sharedContentState = rememberSharedContentState("cover-${item.comicId}"),
-                                    animatedVisibilityScope = avs,
-                                    boundsTransform = { _, _ -> tween(320, easing = FastOutSlowInEasing) },
+                                .sharedElementWithCallerManagedVisibility(
+                                    rememberSharedContentState("cover-${item.comicId}"),
+                                    true,
+                                    { _, _ -> tween(320, easing = FastOutSlowInEasing) },
                                 ),
                         )
                     }

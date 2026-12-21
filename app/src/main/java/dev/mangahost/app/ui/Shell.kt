@@ -97,12 +97,15 @@ private val BottomBarLift: Dp = 16.dp
 fun MangahostShell() {
     val backStack = rememberNavBackStack<MangaRoute>(MangaRoute.Root)
     val navigator = remember(backStack) { MangaNavigator(backStack) }
+    val navTransition = AppTransitions.of(dev.mangahost.app.core.AppSettings.predictiveBackAnimation)
 
+    androidx.compose.animation.SharedTransitionLayout {
+    androidx.compose.runtime.CompositionLocalProvider(LocalSharedScope provides this) {
     NavDisplay(
         backStack = backStack,
         modifier = Modifier.fillMaxSize(),
         onBack = { navigator.pop() },
-        transition = AppTransitions.Open,
+        transition = navTransition,
         effects = NavDisplayEffects(dimAmount = 0.6f),
     ) {
         entry<MangaRoute.Root> {
@@ -170,6 +173,8 @@ fun MangahostShell() {
                 },
             )
         }
+    }
+    }
     }
 }
 

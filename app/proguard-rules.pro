@@ -46,3 +46,11 @@
 -dontwarn com.android.internal.**
 -keep class fan.** { *; }
 -keep class com.sevtinge.hyperceiler.common.** { *; }
+
+# Coil 3（图片加载）：ServiceLoaderComponentRegistry / OkHttpNetworkFetcher 反射发现
+-keep class coil3.** { *; }
+-keep class coil3.network.** { *; }
+-keep class coil3.network.okhttp.** { *; }
+-keep class okhttp3.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
