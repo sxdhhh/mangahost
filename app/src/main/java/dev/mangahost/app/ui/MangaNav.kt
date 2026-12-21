@@ -40,6 +40,17 @@ sealed interface MangaRoute : NavKey {
         val title: String,
         val coverUrl: String,
     ) : MangaRoute
+    /** 阅读页（垂直拼图，无翻页）。 */
+    @Serializable
+    data class MangaReader(
+        val comicId: String,
+        val sourceKey: String,
+        val chapter: Int,
+        val title: String,
+    ) : MangaRoute
+    /** 上传到手表页（第 5 轮实现；先占位路由）。 */
+    @Serializable
+    data class Upload(val comicIds: List<String>) : MangaRoute
 }
 
 /**

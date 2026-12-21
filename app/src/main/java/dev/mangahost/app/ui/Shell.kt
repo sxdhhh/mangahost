@@ -123,9 +123,29 @@ fun MangahostShell() {
                 title = route.title,
                 coverUrl = route.coverUrl,
                 onBack = { navigator.pop() },
-                onRead = { _, _ -> /* 第 4 轮：进 MangaReader */ },
-                onUploadToWatch = { /* 第 5 轮：进 Upload */ },
+                onRead = { chapter, chapterTitle ->
+                    navigator.push(MangaRoute.MangaReader(route.comicId, route.sourceKey, chapter, chapterTitle))
+                },
+                onUploadToWatch = { navigator.push(MangaRoute.Upload(listOf(route.comicId))) },
             )
+        }
+        entry<MangaRoute.MangaReader> { route ->
+            MangaReaderPage(
+                comicId = route.comicId,
+                sourceKey = route.sourceKey,
+                chapter = route.chapter,
+                title = route.title,
+                onBack = { navigator.pop() },
+                onSendToWatch = { navigator.push(MangaRoute.Upload(listOf(route.comicId))) },
+            )
+        }
+        entry<MangaRoute.Upload> {
+            // 第 5 轮：UploadPage（本轮占位，保证 Send 按钮可用）
+            AppScaffold(title = "上传到手表", onBack = { navigator.pop() }) { _ ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    MiuixText("上传到手表：第 5 轮接入", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                }
+            }
         }
     }
 }
