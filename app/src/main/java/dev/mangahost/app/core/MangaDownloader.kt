@@ -166,7 +166,7 @@ object MangaDownloader {
             }
             totalPages += images.urls.size
             val ok = downloadChapterPages(app, task, ch, images.urls)
-            if (ok) doneChapters++ else anyFailed = true
+            if (ok > 0) doneChapters++ else anyFailed = true
             donePages += ok
             updateProgress(task, doneChapters, totalPages, donePages)
         }

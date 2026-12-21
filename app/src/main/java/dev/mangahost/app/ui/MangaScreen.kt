@@ -85,6 +85,8 @@ import top.yukonga.miuix.kmp.icon.extended.Search
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.window.WindowDialog
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.animateContentSize
 
 // ───────────────────────── 状态机 ─────────────────────────
 /** 漫画页三态 + Ready 的两阶段。 */
@@ -279,8 +281,8 @@ fun MangaScreen(
                         MangaUiState.Phase.Results -> MangaResultsPhase(
                             state = s,
                             avs = avs,
-                            onBack = {
-                                val cur = state as? MangaUiState.Ready ?: return@onBack
+                            onBack = back@{
+                                val cur = state as? MangaUiState.Ready ?: return@back
                                 state = cur.copy(phase = MangaUiState.Phase.Search, results = emptyList(), error = null)
                             },
                             onQueryChange = onQ2@{ q ->
@@ -370,7 +372,7 @@ private fun MangaNoSource(onGoHome: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = MiuixIcons.Extended.Info,
+                        imageVector = MiuixIcons.Info,
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.width(28.dp).height(28.dp),
@@ -481,7 +483,7 @@ private fun SharedTransitionScope.MangaSearchPhase(
                     },
                     leadingIcon = {
                         Icon(
-                            imageVector = MiuixIcons.Extended.Search,
+                            imageVector = MiuixIcons.Search,
                             contentDescription = null,
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
@@ -580,7 +582,7 @@ private fun SharedTransitionScope.MangaResultsPhase(
         ) {
             IconButton(onClick = onBack) {
                 Icon(
-                    imageVector = MiuixIcons.Extended.Back,
+                    imageVector = MiuixIcons.Back,
                     contentDescription = "返回搜索",
                     tint = MiuixTheme.colorScheme.onSurface,
                 )
@@ -608,7 +610,7 @@ private fun SharedTransitionScope.MangaResultsPhase(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = MiuixIcons.Extended.Search,
+                                imageVector = MiuixIcons.Search,
                                 contentDescription = null,
                                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
@@ -666,7 +668,7 @@ private fun SharedTransitionScope.MangaResultsPhase(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(
-                            imageVector = MiuixIcons.Extended.Search,
+                            imageVector = MiuixIcons.Search,
                             contentDescription = null,
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.width(32.dp).height(32.dp),
@@ -767,7 +769,7 @@ private fun SourceButton(state: MangaUiState.Ready, onPickSource: () -> Unit) {
         )
         if (multi) {
             Icon(
-                imageVector = MiuixIcons.Extended.ExpandMore,
+                imageVector = MiuixIcons.ExpandMore,
                 contentDescription = "切换源",
                 tint = MiuixTheme.colorScheme.onSurface,
                 modifier = Modifier.width(18.dp).height(18.dp),
@@ -821,7 +823,7 @@ private fun HistoryChip(
 
 /** animateContentSize 的薄封装（统一 220ms）。 */
 private fun Modifier.animateContentSizeCompat(): Modifier =
-    this.then(androidx.compose.animation.animateContentSize(tween(220)))
+    this.animateContentSize(tween(220))
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -866,7 +868,7 @@ private fun SharedTransitionScope.MangaCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = MiuixIcons.Extended.Search,
+                            imageVector = MiuixIcons.Search,
                             contentDescription = null,
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )

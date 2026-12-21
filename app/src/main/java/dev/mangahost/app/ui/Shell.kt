@@ -221,7 +221,7 @@ private fun RootShell(navigator: MangaNavigator) {
                 if (selectedTab == MainTab.HOME) {
                     IconButton(onClick = { navigator.push(MangaRoute.Downloads) }) {
                         Icon(
-                            imageVector = MiuixIcons.Extended.Download,
+                            imageVector = MiuixIcons.Download,
                             contentDescription = "下载",
                             tint = MiuixTheme.colorScheme.onSurface,
                         )

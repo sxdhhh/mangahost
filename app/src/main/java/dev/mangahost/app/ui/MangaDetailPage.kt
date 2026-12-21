@@ -70,6 +70,8 @@ import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.icon.extended.UploadCloud
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.togetherWith
 
 /**
  * 漫画详情页。
@@ -262,9 +264,9 @@ fun MangaDetailPage(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = when (t?.state) {
-                                            DownloadTask.State.DONE -> MiuixIcons.Extended.Ok
-                                            DownloadTask.State.FAILED, DownloadTask.State.PARTIAL -> MiuixIcons.Extended.Refresh
-                                            else -> MiuixIcons.Extended.Download
+                                            DownloadTask.State.DONE -> MiuixIcons.Ok
+                                            DownloadTask.State.FAILED, DownloadTask.State.PARTIAL -> MiuixIcons.Refresh
+                                            else -> MiuixIcons.Download
                                         },
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp),
@@ -281,7 +283,7 @@ fun MangaDetailPage(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = MiuixIcons.Extended.UploadCloud,
+                                    imageVector = MiuixIcons.UploadCloud,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -399,7 +401,7 @@ private fun ChapterRow(
             }
             IconButton(onClick = onDownload) {
                 Icon(
-                    imageVector = if (downloaded) MiuixIcons.Extended.Ok else MiuixIcons.Extended.Download,
+                    imageVector = if (downloaded) MiuixIcons.Ok else MiuixIcons.Download,
                     contentDescription = "下载本章",
                     tint = MiuixTheme.colorScheme.onSurface,
                 )

@@ -94,7 +94,7 @@ fun MangaReaderPage(
         topBarActions = {
             IconButton(onClick = onSendToWatch) {
                 Icon(
-                    imageVector = MiuixIcons.Extended.Send,
+                    imageVector = MiuixIcons.Send,
                     contentDescription = "发送到手表",
                     tint = MiuixTheme.colorScheme.onSurface,
                 )
@@ -111,7 +111,7 @@ fun MangaReaderPage(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         MiuixText(error ?: "", color = MiuixTheme.colorScheme.error)
                         IconButton(onClick = { reloadKey++ }) {
-                            Icon(MiuixIcons.Extended.Refresh, contentDescription = "重试")
+                            Icon(MiuixIcons.Refresh, contentDescription = "重试")
                         }
                     }
                 }
@@ -205,7 +205,7 @@ private fun ReaderPageImage(
                 onRetry()
             }) {
                 Icon(
-                    imageVector = MiuixIcons.Extended.Refresh,
+                    imageVector = MiuixIcons.Refresh,
                     contentDescription = "重试",
                     tint = MiuixTheme.colorScheme.error,
                 )

@@ -44,7 +44,9 @@ import dev.mangahost.app.core.DownloadStore
 import dev.mangahost.app.core.DownloadTask
 import dev.mangahost.app.core.ImageCache
 import dev.mangahost.app.core.MangaDownloader
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -55,12 +57,12 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Check
 import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.window.WindowDialog
+import top.yukonga.miuix.kmp.icon.extended.Ok
 
 /**
  * 下载页：下载中（每本进度 + 暂停/重试）+ 已下载 2 列瀑布流。
@@ -76,6 +78,7 @@ fun DownloadsPage(
     onUploadToWatch: (List<String>) -> Unit,
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var tasks by remember { mutableStateOf(DownloadStore.tasks()) }
     var selecting by remember { mutableStateOf(false) }
     val selected = remember { mutableStateOf(setOf<String>()) }
@@ -123,11 +126,12 @@ fun DownloadsPage(
                             active.forEach { t ->
                                 ActiveRow(t, onPause = {
                                     if (t.state == DownloadTask.State.PAUSED) {
-                                        // 继续：重新入队
-                                        val src = dev.mangahost.app.core.MangaSourceLoader.load(
-                                            (dev.mangahost.app.core.HostOrchestrator.state as? dev.mangahost.app.core.HostOrchestrator.State.Ready)?.localUrl ?: ""
-                                        )?.firstOrNull { it.key == t.sourceKey }
-                                        if (src != null) MangaDownloader.enqueue(ctx, src, t.comicId, t.name, t.coverUrl)
+                                        // 继续：重新入队（load 是 suspend，必须走协程）
+                                        scope.launch {
+                                            val base = (dev.mangahost.app.core.HostOrchestrator.state as? dev.mangahost.app.core.HostOrchestrator.State.Ready)?.localUrl ?: ""
+                                            val src = dev.mangahost.app.core.MangaSourceLoader.load(base)?.firstOrNull { it.key == t.sourceKey }
+                                            if (src != null) MangaDownloader.enqueue(ctx, src, t.comicId, t.name, t.coverUrl)
+                                        }
                                     } else MangaDownloader.pause(t.comicId, t.sourceKey)
                                     tasks = DownloadStore.tasks()
                                 })
@@ -175,7 +179,7 @@ fun DownloadsPage(
             }
 
             // 底部浮层（上滑进入/下滑退出）
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = selecting,
                 enter = slideInVertically(tween(220)) { it / 3 } + fadeIn(tween(220)),
                 exit = slideOutVertically(tween(180)) { it / 3 } + fadeOut(tween(160)),
@@ -257,8 +261,8 @@ private fun ActiveRow(t: DownloadTask, onPause: () -> Unit) {
                 IconButton(onClick = onPause) {
                     Icon(
                         imageVector = when (t.state) {
-                            DownloadTask.State.PAUSED, DownloadTask.State.FAILED, DownloadTask.State.PARTIAL -> MiuixIcons.Extended.Refresh
-                            else -> MiuixIcons.Extended.Download
+                            DownloadTask.State.PAUSED, DownloadTask.State.FAILED, DownloadTask.State.PARTIAL -> MiuixIcons.Refresh
+                            else -> MiuixIcons.Download
                         },
                         contentDescription = "暂停/继续",
                     )
@@ -299,14 +303,14 @@ private fun FinishedCard(
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 )
                 // 选中标记（缩放进入/退出）
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = selected,
                     enter = scaleIn(tween(160)) + fadeIn(tween(160)),
                     exit = scaleOut(tween(120)) + fadeOut(tween(120)),
                     modifier = Modifier.align(Alignment.TopStart),
                 ) {
                     Box(Modifier.padding(6.dp).size(22.dp).clip(RoundedCornerShape(11.dp)).background(MiuixTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-                        Icon(MiuixIcons.Extended.Check, contentDescription = "已选", tint = MiuixTheme.colorScheme.onPrimary, modifier = Modifier.size(14.dp))
+                        Icon(MiuixIcons.Ok, contentDescription = "已选", tint = MiuixTheme.colorScheme.onPrimary, modifier = Modifier.size(14.dp))
                     }
                 }
             }
