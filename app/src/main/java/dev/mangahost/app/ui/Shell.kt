@@ -233,7 +233,7 @@ private fun RootShell(navigator: MangaNavigator) {
             ) { page ->
                 when (MainTab.entries.getOrElse(page) { MainTab.HOME }) {
                     MainTab.HOME -> HomePage()
-                    MainTab.MANGA -> MangaScreen()
+                    MainTab.MANGA -> MangaScreen(onGoHome = { mainPagerState.animateToPage(MainTab.HOME.ordinal) })
                     MainTab.SYNC -> SyncScreen()
                     MainTab.SETTINGS -> SettingsScreen(
                         onOpenAbout = { navigator.push(MangaRoute.About) },
