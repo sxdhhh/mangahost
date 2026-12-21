@@ -18,5 +18,28 @@ class App : Application() {
         runCatching { dev.mangahost.app.core.ImageCache.install(this) }
             .onFailure { AppLog.w("ImageCache", "初始化失败：${it.message}") }
         AppLog.i("App", "mangahost 启动")
+        installCrashHandler()
+    }
+
+    /**
+     * 全局未捕获异常：落盘 → 立即拉起 [CrashGuardActivity]（NEW_TASK|CLEAR_TASK）→
+     * 200ms 给系统一点时间启动 Activity → 交回系统默认处理器（进程结束）。
+     *
+     * 下次正常启动**不**显示崩溃页（只有真崩溃时拦）。
+     */
+    private fun installCrashHandler() {
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching { dev.mangahost.app.core.CrashStore.save(applicationContext, t, e) }
+            runCatching {
+                val intent = android.content.Intent(
+                    this,
+                    CrashGuardActivity::class.java,
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                startActivity(intent)
+            }
+            runCatching { Thread.sleep(200) }
+            prev?.uncaughtException(t, e)
+        }
     }
 }

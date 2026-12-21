@@ -34,6 +34,13 @@
             </intent-filter>
         </activity>
 
+        <!-- 崩溃守卫：UncaughtExceptionHandler 拉起（singleTask，独立 Compose） -->
+        <activity
+            android:name=".CrashGuardActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
         <!-- APK 更新安装：把 cacheDir 的 apk 通过 content:// 交给系统安装器 -->
         <provider
             android:name="androidx.core.content.FileProvider"

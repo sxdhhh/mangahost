@@ -54,6 +54,9 @@ sealed interface MangaRoute : NavKey {
     /** 下载页（下载中 + 已下载）。 */
     @Serializable
     data object Downloads : MangaRoute
+    /** 调试页（设备信息 / 闪退测试 / 开发操作）。 */
+    @Serializable
+    data object Debug : MangaRoute
 }
 
 /**

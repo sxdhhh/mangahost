@@ -40,6 +40,7 @@ fun SettingsScreen(
     onOpenAppearance: () -> Unit = {},
     onOpenAstroBox: () -> Unit = {},
     onOpenLog: () -> Unit = {},
+    onOpenDebug: () -> Unit = {},
 ) {
     val topInset = LocalTopBarInset.current
     val bottomLimit = LocalScrollBottomLimit.current
@@ -74,6 +75,17 @@ fun SettingsScreen(
                     title = "连接 AstroBox",
                     summary = "本地 API 配对、设备查看与安装自签 RPK",
                     onClick = onOpenAstroBox,
+                )
+            }
+        }
+        // ── 调试 ──────────────────────────────────────────────
+        item { SmallTitle("调试") }
+        item {
+            Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                ArrowPreference(
+                    title = "调试",
+                    summary = "设备信息、闪退测试、开发操作",
+                    onClick = onOpenDebug,
                 )
             }
         }

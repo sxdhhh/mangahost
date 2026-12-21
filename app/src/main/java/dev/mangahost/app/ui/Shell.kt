@@ -144,6 +144,9 @@ fun MangahostShell() {
         entry<MangaRoute.Upload> { route ->
             UploadPage(comicIds = route.comicIds, onBack = { navigator.pop() })
         }
+        entry<MangaRoute.Debug> {
+            DebugPage(onBack = { navigator.pop() })
+        }
         entry<MangaRoute.Downloads> {
             DownloadsPage(
                 onBack = { navigator.pop() },
@@ -299,6 +302,7 @@ private fun RootShell(navigator: MangaNavigator) {
                         onOpenAppearance = { navigator.push(MangaRoute.Appearance) },
                         onOpenAstroBox = { navigator.push(MangaRoute.AstroBox) },
                         onOpenLog = { navigator.push(MangaRoute.Log) },
+                        onOpenDebug = { navigator.push(MangaRoute.Debug) },
                     )
                 }
             }

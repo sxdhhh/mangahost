@@ -1,6 +1,10 @@
 package dev.mangahost.app.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -76,17 +80,18 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun LogPage(onBack: () -> Unit) {
     AppScaffold(title = "日志", onBack = onBack) { _ ->
         // ★ LocalTopBarInset / LocalScrollBottomLimit 必须在 AppScaffold 的 content
-        //   lambda 里读：在调用 AppScaffold 之前读拿到的是外层默认值 0.dp
-        //   （截图症状：顶部「分类」被渐变顶栏盖住）。AppearancePage 同款写法。
+        //   lambda 里读（在外面读恒为 0，会出现「分类」被渐变顶栏盖住）。
         val topInset = LocalTopBarInset.current
         val bottomLimit = LocalScrollBottomLimit.current
         val categories = AppLog.Category.entries
+        val labels = remember { listOf("全部日志") + categories.map { it.label } }
         var categoryIndex by remember { mutableIntStateOf(0) }
         var all by remember { mutableStateOf(AppLog.snapshot()) }
-        val category = categories[categoryIndex]
-        val entries = remember(all, categoryIndex) { all.filter { it.category == category } }
-
-        // 新日志进来：600ms 轮询（与主页日志区一致，AppLog 没有 Flow）
+        val category = if (categoryIndex == 0) null else categories[categoryIndex - 1]
+        val entries = remember(all, categoryIndex) {
+            if (category == null) all else all.filter { it.category == category }
+        }
+        // 新日志进来：600ms 轮询（AppLog 没有 Flow）
         LaunchedEffect(Unit) {
             while (true) {
                 val fresh = AppLog.snapshot()
@@ -97,87 +102,104 @@ fun LogPage(onBack: () -> Unit) {
             }
         }
 
-        val listState = rememberLazyListState()
-        val revealed = AutoFollowScrollLazy(lazyState = listState, itemCount = entries.size)
-        val shown = remember(entries, revealed) {
-            if (revealed >= entries.size) entries else entries.take(revealed)
-        }
-
-        Box(Modifier.fillMaxSize()) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                state = listState,
-                contentPadding = PaddingValues(
-                    top = topInset + 8.dp,
-                    bottom = bottomLimit + 16.dp,
-                ),
-            ) {
-                item {
-                    SmallTitle("分类")
-                    Card(
-                        modifier = Modifier
-                            .padding(horizontal = 12.dp)
-                            .padding(bottom = 12.dp),
-                        colors = CardDefaults.defaultColors(),
-                    ) {
-                        Column(Modifier.padding(vertical = 4.dp)) {
-                            OverlayDropdownPreference(
-                                items = categories.map { it.label },
-                                selectedIndex = categoryIndex,
-                                title = "日志分类",
-                                summary = category.hint,
-                                onSelectedIndexChange = { categoryIndex = it },
-                            )
-                            MiuixText(
-                                text = "共 ${entries.size} 条。内存最多保留 ${2000} 条，同步落盘 mangahost.log。",
-                                fontSize = 11.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
-                }
-                item {
-                    SmallTitle("清空")
-                    Card(
-                        modifier = Modifier
-                            .padding(horizontal = 12.dp)
-                            .padding(bottom = 12.dp),
-                        colors = CardDefaults.defaultColors(),
-                    ) {
-                        ClearLogsRow(
-                            onCleared = {
-                                AppLog.clear(category)
-                                all = AppLog.snapshot()
-                            },
+        Column(Modifier.fillMaxSize()) {
+            // ── 顶部分类卡（固定，不参与切换动画） ──
+            Column(Modifier.padding(top = topInset + 8.dp)) {
+                SmallTitle("分类")
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 8.dp),
+                    colors = CardDefaults.defaultColors(),
+                ) {
+                    Column(Modifier.padding(vertical = 4.dp)) {
+                        OverlayDropdownPreference(
+                            items = labels,
+                            selectedIndex = categoryIndex,
+                            title = "日志分类",
+                            summary = category?.hint ?: "全部日志（不过滤）",
+                            onSelectedIndexChange = { categoryIndex = it },
                         )
-                    }
-                }
-                if (entries.isEmpty()) {
-                    item(key = "__empty_log__") {
                         MiuixText(
-                            text = "${category.label} 分类暂无日志",
-                            fontSize = 13.sp,
+                            text = "共 ${entries.size} 条。内存最多保留 2000 条，同步落盘 mangahost.log。",
+                            fontSize = 11.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 24.dp, start = 28.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     }
                 }
-                items(shown.size, key = { "log-${shown[it].id}" }) { i ->
-                    LogEntryCard(
-                        entry = shown[i],
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 8.dp),
+                    colors = CardDefaults.defaultColors(),
+                ) {
+                    ClearLogsRow(
+                        onCleared = {
+                            AppLog.clear(category)
+                            all = AppLog.snapshot()
+                        },
+                        allLabel = category == null,
                     )
                 }
             }
-            LogScrollButtons(
-                listState = listState,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = bottomLimit + 16.dp),
-            )
+
+            // ── 日志列表（切换分类：AnimatedContent fade + 横移，进入/退出都有） ──
+            AnimatedContent(
+                targetState = categoryIndex,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    val enter = fadeIn(androidx.compose.animation.core.tween(200)) +
+                        slideInHorizontally(androidx.compose.animation.core.tween(200)) { if (forward) it / 8 else -it / 8 }
+                    val exit = fadeOut(androidx.compose.animation.core.tween(140)) +
+                        slideOutHorizontally(androidx.compose.animation.core.tween(200)) { if (forward) -it / 10 else it / 10 }
+                    enter togetherWith exit
+                },
+                label = "logCategory",
+                modifier = Modifier.fillMaxSize(),
+            ) { idx ->
+                Box(Modifier.fillMaxSize()) {
+                val cat = if (idx == 0) null else categories[idx - 1]
+                val list = remember(all, idx) {
+                    if (cat == null) all else all.filter { it.category == cat }
+                }
+                val listState = rememberLazyListState()
+                val revealed = AutoFollowScrollLazy(lazyState = listState, itemCount = list.size)
+                val shown = remember(list, revealed) {
+                    if (revealed >= list.size) list else list.take(revealed)
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = bottomLimit + 16.dp),
+                ) {
+                    if (list.isEmpty()) {
+                        item {
+                            MiuixText(
+                                text = "${cat?.label ?: "全部日志"} 暂无日志",
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 24.dp, start = 28.dp),
+                            )
+                        }
+                    }
+                    items(shown.size, key = { "${idx}-log-${shown[it].id}" }) { i ->
+                        LogEntryCard(
+                            entry = shown[i],
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                LogScrollButtons(
+                    listState = listState,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = bottomLimit + 16.dp),
+                )
+                }
+            }
         }
     }
 }
@@ -283,7 +305,7 @@ private fun levelColor(level: Char): Color = when (level) {
 
 /** 清空：二次确认（不弹窗，首点变「再点一次确认清空」，4s 自动解除）。 */
 @Composable
-private fun ClearLogsRow(onCleared: () -> Unit) {
+private fun ClearLogsRow(onCleared: () -> Unit, allLabel: Boolean = false) {
     var armed by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
@@ -293,7 +315,7 @@ private fun ClearLogsRow(onCleared: () -> Unit) {
     ) {
         Spacer(Modifier.weight(1f))
         TextButton(
-            text = if (armed) "再点一次确认清空" else "清空本分类日志",
+            text = if (armed) "再点一次确认清空" else if (allLabel) "清空全部日志" else "清空本分类日志",
             onClick = {
                 if (!armed) {
                     armed = true
