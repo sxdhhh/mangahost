@@ -26,12 +26,14 @@ class App : Application() {
         }
         // 漫画：搜索历史 + Coil 3 图片缓存（1GB 磁盘 / maxMemory÷8 内存 / janitor）
         dev.mangahost.app.core.MangaStore.init(this)
+        dev.mangahost.app.core.DeployedSources.init(this)
         dev.mangahost.app.core.DownloadStore.init(this)
         dev.mangahost.app.core.MangaDownloader.resumePending(this)
         runCatching { dev.mangahost.app.core.ImageCache.install(this) }
             .onFailure { AppLog.w("ImageCache", "初始化失败：${it.message}") }
         AppLog.i("App", "mangahost 启动")
         installCrashHandler()
+        dev.mangahost.app.core.RepoUpdater.autoCheck(this)
     }
 
     /**

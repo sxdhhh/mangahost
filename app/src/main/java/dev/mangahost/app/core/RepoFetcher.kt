@@ -41,7 +41,6 @@ object RepoFetcher {
     )
     /** API（api.github.com）用：xsadwsd 代理 API 会吃匿名限流 403，不给它。 */
     private val API_MIRRORS = listOf(
-        "https://ghproxy.net/https://github.com",
         "https://gh-proxy.com/https://github.com",
     )
 
@@ -146,6 +145,17 @@ object RepoFetcher {
     }
 
     /** 查询上游分支最新 commit sha（GitHub API；失败返回 null，不抛）。 */
+    /** 对外：查上游最新 sha（供全源检查 / UI 显示）。 */
+    fun remoteSha(repoId: String, mirror: Boolean = false): String? = fetchRemoteSha(repoId, mirror)
+
+    /** 上游是否有更新：本地无记录 / 记录不同 → true；远端不可达 → null（未知）。 */
+    fun hasUpdate(ctx: Context, repoId: String, mirror: Boolean = false): Boolean? {
+        if (!RepoStore.isFetched(ctx, repoId)) return true
+        val remote = fetchRemoteSha(repoId, mirror) ?: return null
+        val local = RepoStore.localSha(ctx, repoId) ?: return null
+        return local != remote
+    }
+
     private fun fetchRemoteSha(repoId: String, mirror: Boolean): String? {
         val branches = branchesOf(repoId)
         val apiBases = buildList {

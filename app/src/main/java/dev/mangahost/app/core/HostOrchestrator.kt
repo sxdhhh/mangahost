@@ -166,7 +166,10 @@ object HostOrchestrator {
             return
         }
         AppLog.i(TAG, "启动内置 Python…（${dir.absolutePath}/$entry）")
-        if (!PythonRuntime.start(ctx, dir, entry)) {
+        val jmDomains = if (info.id.contains("jmcomic")) {
+            env("mangahost_jm")
+        } else emptyMap()
+        if (!PythonRuntime.start(ctx, dir, entry, jmDomains)) {
             state = State.Failed("内置 Python 启动失败")
             return
         }
@@ -284,4 +287,16 @@ object HostOrchestrator {
         "copy_manga,manga_dex,nhentai,picacg,ehentai,jm"
     private const val MIRROR_SOURCES =
         "copy_manga,manga_dex,nhentai,picacg,ehentai,jm,comick,hcomic,jcomic"
+
+    private val JM_DOMAINS = listOf(
+        "www.cdnutc.cc",
+        "www.cdngwc.net",
+        "www.cdngwc.club",
+        "www.cdnutc.me",
+    )
+
+    private fun env(key: String): Map<String, String> = when (key) {
+        "mangahost_jm" -> mapOf("JM_DOMAINS" to JM_DOMAINS.joinToString(","))
+        else -> emptyMap()
+    }
 }

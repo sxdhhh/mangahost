@@ -36,6 +36,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import dev.mangahost.app.core.LogAnalyzer
+import top.yukonga.miuix.kmp.icon.extended.Report
+import top.yukonga.miuix.kmp.icon.extended.Share
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,7 +56,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.FloatingActionButton
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -79,7 +88,41 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  */
 @Composable
 fun LogPage(onBack: () -> Unit) {
-    AppScaffold(title = "日志", onBack = onBack) { _ ->
+    val ctx = LocalContext.current
+    var saveDialog by remember { mutableStateOf(false) }
+    var analyzeDialog by remember { mutableStateOf(false) }
+    var allForActions by remember { mutableStateOf(AppLog.snapshot()) }
+    val saveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(LogAnalyzer.exportText(allForActions).toByteArray(Charsets.UTF_8))
+                }
+            }.onFailure { AppLog.w("UI", "保存日志失败: " + it.message) }
+        }
+    }
+    AppScaffold(
+        title = "日志",
+        onBack = onBack,
+        topBarActions = {
+            IconButton(onClick = { analyzeDialog = true }) {
+                Icon(
+                    imageVector = MiuixIcons.Report,
+                    contentDescription = "分析日志",
+                    tint = MiuixTheme.colorScheme.onSurface,
+                )
+            }
+            IconButton(onClick = { saveDialog = true }) {
+                Icon(
+                    imageVector = MiuixIcons.Share,
+                    contentDescription = "保存日志",
+                    tint = MiuixTheme.colorScheme.onSurface,
+                )
+            }
+        },
+    ) { _ ->
         // ★ LocalTopBarInset / LocalScrollBottomLimit 必须在 AppScaffold 的 content
         //   lambda 里读（在外面读恒为 0，会出现「分类」被渐变顶栏盖住）。
         val topInset = LocalTopBarInset.current
@@ -88,6 +131,7 @@ fun LogPage(onBack: () -> Unit) {
         val labels = remember { listOf("全部日志") + categories.map { it.label } }
         var categoryIndex by remember { mutableIntStateOf(0) }
         var all by remember { mutableStateOf(AppLog.snapshot()) }
+        allForActions = all
         val category = if (categoryIndex == 0) null else categories[categoryIndex - 1]
         val entries = remember(all, categoryIndex) {
             if (category == null) all else all.filter { it.category == category }
@@ -202,9 +246,73 @@ fun LogPage(onBack: () -> Unit) {
                 }
             }
         }
+        AnalyzeLogDialog(
+            visible = analyzeDialog,
+            entries = all,
+            onDismissRequest = { analyzeDialog = false },
+        )
+        AppDialog(
+            visible = saveDialog,
+            title = "保存日志",
+            summary = "将当前 ${all.size} 条日志保存为 .log 文件",
+            onDismissRequest = { saveDialog = false },
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { saveDialog = false }, modifier = Modifier.weight(1f)) {
+                    MiuixText("取消", fontSize = 14.sp)
+                }
+                Button(
+                    onClick = {
+                        saveDialog = false
+                        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                            .format(java.util.Date())
+                        saveLauncher.launch("mangahost-" + stamp + ".log")
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) { MiuixText("选择位置保存", fontSize = 14.sp) }
+            }
+        }
     }
 }
 
+/** 日志分析弹窗。 */
+@Composable
+private fun AnalyzeLogDialog(
+    visible: Boolean,
+    entries: List<AppLog.Entry>,
+    onDismissRequest: () -> Unit,
+) {
+    val report = remember(entries, visible) { LogAnalyzer.analyze(entries) }
+    AppDialog(
+        visible = visible,
+        title = "日志分析",
+        summary = "总数 ${report.total} · E ${report.errors} · W ${report.warns}",
+        onDismissRequest = onDismissRequest,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            report.advice.forEach { line ->
+                MiuixText(text = "· $line", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurface)
+            }
+            if (report.findings.isNotEmpty()) {
+                MiuixText("症状归类", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                report.findings.take(6).forEach { f ->
+                    MiuixText(
+                        text = "[" + f.count + "] " + f.title,
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+            Button(onClick = onDismissRequest, modifier = Modifier.fillMaxWidth()) {
+                MiuixText("关闭", fontSize = 14.sp)
+            }
+        }
+    }
+}
 /** 正文超过该行数就折叠为预览 + 展开按钮（Praxis `COLLAPSE_LINES`）。 */
 private const val COLLAPSE_LINES = 5
 

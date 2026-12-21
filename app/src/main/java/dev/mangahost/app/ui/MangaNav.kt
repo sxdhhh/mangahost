@@ -29,6 +29,9 @@ sealed interface MangaRoute : NavKey {
     /** 连接 AstroBox / 安装自签 RPK。 */
     @Serializable
     data object AstroBox : MangaRoute
+    /** 源列表页（设置 → 源列表）。 */
+    @Serializable
+    data object Sources : MangaRoute
     /** 日志页（设置 → 日志，结构对齐 Praxis LogScreen）。 */
     @Serializable
     data object Log : MangaRoute

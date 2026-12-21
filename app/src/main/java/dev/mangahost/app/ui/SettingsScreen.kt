@@ -40,6 +40,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit = {},
     onOpenAppearance: () -> Unit = {},
     onOpenAstroBox: () -> Unit = {},
+    onOpenSources: () -> Unit = {},
     onOpenLog: () -> Unit = {},
     onOpenDebug: () -> Unit = {},
 ) {
@@ -92,6 +93,16 @@ fun SettingsScreen(
             }
         }
         // ── 日志 ──────────────────────────────────────────────
+        item { SmallTitle("源") }
+        item {
+            Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                ArrowPreference(
+                    title = "源列表",
+                    summary = "内置源更新状态与已部署源管理",
+                    onClick = onOpenSources,
+                )
+            }
+        }
         item { SmallTitle("日志") }
         item {
             Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {

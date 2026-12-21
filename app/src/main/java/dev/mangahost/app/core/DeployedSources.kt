@@ -1,0 +1,143 @@
+package dev.mangahost.app.core
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+object DeployedSources {
+    private const val TAG = "MangaRepo"
+    private const val PREFS = "mangahost_deployed"
+    private const val KEY = "urls"
+    private const val MAX = 8
+
+    private var prefs: SharedPreferences? = null
+
+    fun init(ctx: Context) {
+        if (prefs == null) {
+            prefs = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        }
+    }
+
+    fun list(): List<String> {
+        val raw = prefs?.getString(KEY, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = ArrayList<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i, "").trim()
+                if (s.isNotEmpty()) out.add(s)
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    fun add(raw: String): Boolean {
+        val url = normalize(raw)
+        if (url == null) return false
+        val cur = list().toMutableList()
+        if (cur.contains(url)) return true
+        cur.add(url)
+        save(cur.take(MAX))
+        return true
+    }
+
+    fun remove(url: String) {
+        save(list().filter { it != url })
+    }
+
+    private fun save(list: List<String>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
+        prefs?.edit()?.putString(KEY, arr.toString())?.apply()
+    }
+
+    private fun normalize(raw: String): String? {
+        var s = raw.trim()
+        if (s.isEmpty()) return null
+        if (!s.startsWith("http://") && !s.startsWith("https://")) s = "https://$s"
+        return runCatching {
+            val u = URL(s)
+            val host = u.host ?: return null
+            if (host.isBlank()) return null
+            val port = if (u.port > 0) ":${u.port}" else ""
+            val path = u.path.trimEnd('/')
+            "${u.protocol}://$host$port$path"
+        }.getOrNull()
+    }
+
+    suspend fun load(): List<MangaSource> = withContext(Dispatchers.IO) {
+        val out = ArrayList<MangaSource>()
+        val urls = list()
+        for ((idx, url) in urls.withIndex()) {
+            val got = runCatching { fetchConfig(url) }.getOrNull() ?: continue
+            for (src in got) {
+                out.add(src.copy(key = "d${idx}_${src.key}"))
+            }
+        }
+        if (out.isEmpty()) AppLog.w(TAG, "已部署源暂不可用（全部读取失败）")
+        else AppLog.i(TAG, "已部署源就绪：${out.size} 个")
+        out
+    }
+
+    private fun fetchConfig(base: String): List<MangaSource> {
+        val text = httpGetText("$base/config") ?: return emptyList()
+        val obj = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<MangaSource>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val raw = obj.optJSONObject(key) ?: continue
+            val name = raw.optString("name", "").trim().ifEmpty { key }
+            val detail = raw.optString("detailPath", "")
+            val photo = raw.optString("photoPath", "")
+            val search = raw.optString("searchPath", "")
+            if (!valid(detail, "id") || !valid(photo, "id")) continue
+            if (!search.startsWith("/") || search.contains('<')) {
+                if (!valid(search, "text") || !valid(search, "page")) continue
+            }
+            out.add(
+                MangaSource(
+                    key = key,
+                    name = name,
+                    apiUrl = base,
+                    detailPath = detail,
+                    photoPath = photo,
+                    searchPath = search,
+                    type = raw.optString("type", "").ifEmpty { null },
+                    idType = raw.optString("idType", "").ifEmpty { null },
+                )
+            )
+        }
+        return out
+    }
+
+    private fun valid(path: String, placeholder: String): Boolean {
+        if (path.isEmpty() || !path.startsWith("/") || path.startsWith("//")) return false
+        if (path.contains('\\') || path.any { it.isWhitespace() }) return false
+        return path.contains("<$placeholder>")
+    }
+
+    private fun httpGetText(url: String): String? {
+        return runCatching {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 12000
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Accept-Encoding", "identity")
+                setRequestProperty("User-Agent", "mangahost")
+            }
+            try {
+                if (conn.responseCode != 200) null
+                else conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+            } finally {
+                runCatching { conn.disconnect() }
+            }
+        }.getOrNull()
+    }
+}

@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import dev.mangahost.app.core.ComicItem
+import dev.mangahost.app.core.DeployedSources
 import dev.mangahost.app.core.HostOrchestrator
 import dev.mangahost.app.core.ImageCache
 import dev.mangahost.app.core.MangaRepository
@@ -147,8 +148,10 @@ fun MangaScreen(
                     return@collect
                 }
                 state = MangaUiState.Bootstrapping(url)
-                val sources = MangaSourceLoader.load(url)
-                if (sources == null) {
+                val local = MangaSourceLoader.load(url)
+                val deployed = DeployedSources.load()
+                val sources = (local ?: emptyList()) + deployed
+                if (sources.isEmpty()) {
                     state = MangaUiState.NoSource
                     return@collect
                 }
@@ -249,7 +252,18 @@ fun MangaScreen(
         is MangaUiState.Bootstrapping -> MangaBootstrapping()
         is MangaUiState.Ready -> {
             var pickSource by remember { mutableStateOf(false) }
+            var pendingReload by remember { mutableStateOf(false) }
             var pendingDeleteHistory by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(pendingReload) {
+                if (!pendingReload) return@LaunchedEffect
+                pendingReload = false
+                val cur = state as? MangaUiState.Ready ?: return@LaunchedEffect
+                val sources = (MangaSourceLoader.load(cur.baseUrl) ?: emptyList()) + DeployedSources.load()
+                if (sources.isNotEmpty()) {
+                    val keep = cur.currentKey.takeIf { k -> sources.any { it.key == k } } ?: sources.first().key
+                    state = cur.copy(sources = sources, currentKey = keep)
+                }
+            }
 
             SharedTransitionLayout {
                 val sharedScope = this
@@ -309,6 +323,12 @@ fun MangaScreen(
                 onPick = { key ->
                     pickSource = false
                     selectSource(key)
+                },
+                onAddDeployed = { url ->
+                    pickSource = false
+                    if (DeployedSources.add(url)) {
+                        pendingReload = true
+                    }
                 },
             )
             AppDialog(
@@ -609,11 +629,13 @@ private fun SharedTransitionScope.MangaResultsPhase(
                             onSubmit(state.query)
                         },
                         leadingIcon = {
-                            Icon(
-                                imageVector = MiuixIcons.Search,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
+                            Box(Modifier.padding(start = 12.dp, end = 8.dp)) {
+                                Icon(
+                                    imageVector = MiuixIcons.Search,
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
                         },
                     )
                 }
@@ -907,16 +929,55 @@ private fun SourcePickerDialog(
     currentKey: String,
     onDismiss: () -> Unit,
     onPick: (String) -> Unit,
+    onAddDeployed: (String) -> Unit = {},
 ) {
+    var adding by remember { mutableStateOf(false) }
+    var input by remember { mutableStateOf("") }
+    val hadDeployed = remember(visible) { sources.any { it.key.startsWith("d") && it.key.contains('_') } }
     AppDialog(
         visible = visible,
-        title = "选择漫画源",
-        onDismissRequest = onDismiss,
+        title = if (adding) "添加已部署源" else "选择漫画源",
+        onDismissRequest = { if (adding) { adding = false; input = "" } else onDismiss() },
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (adding) {
+                SearchField(
+                    value = input,
+                    onValueChange = { input = it },
+                    onSubmit = {
+                        if (input.isNotBlank()) {
+                            onAddDeployed(input.trim())
+                            input = ""
+                            adding = false
+                        }
+                    },
+                )
+                MiuixText(
+                    "填入已部署源地址，形如 https://example.com（读取其 /config）",
+                    fontSize = 11.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = { adding = false; input = "" }, modifier = Modifier.weight(1f)) {
+                        MiuixText("取消", fontSize = 14.sp)
+                    }
+                    Button(
+                        onClick = {
+                            if (input.isNotBlank()) {
+                                onAddDeployed(input.trim())
+                                input = ""
+                                adding = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                    ) { MiuixText("添加", fontSize = 14.sp) }
+                }
+                return@Column
+            }
             sources.forEach { src ->
                 val selected = src.key == currentKey
                 Button(
@@ -932,6 +993,9 @@ private fun SourcePickerDialog(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            if (!hadDeployed) {
+                TextButton(text = "添加已部署源", onClick = { adding = true })
             }
         }
     }

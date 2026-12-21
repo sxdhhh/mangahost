@@ -161,6 +161,9 @@ object TunnelManager {
                                 if (code == "429") {
                                     rlRef.set(true)
                                     errRef.set("Cloudflare 限流 429（匿名 quick tunnel 配额用尽，稍后重试）")
+                                } else if (code == "401") {
+                                    rlRef.set(true)
+                                    errRef.set("Cloudflare 401（匿名隧道不再可用，不再重试）")
                                 } else {
                                     errRef.set("Cloudflare 返回 $code")
                                 }
@@ -230,6 +233,7 @@ object TunnelManager {
             if (u != null) return u
             if (currentGen() != myGen) return null
             last = lastError
+            if (rateLimited) break
             if (i < attempts) {
                 AppLog.w(TAG, "隧道第 $i 次失败（${last ?: "未知"}），${wait / 1000}s 后重试…")
                 // 分段 sleep，可被 stop() 打断
