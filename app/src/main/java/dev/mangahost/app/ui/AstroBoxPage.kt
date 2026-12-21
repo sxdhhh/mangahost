@@ -229,7 +229,7 @@ fun AstroBoxPage(onBack: () -> Unit) {
                                     onClick = { rpkMirror = !rpkMirror },
                                 )
                                 MiuixText(
-                                    text = if (rpkMirror) "镜像下载（ghproxy.net / gh-proxy.com 优先）"
+                                    text = if (rpkMirror) "镜像下载（xsadwsd.kdns.fr 优先）"
                                     else "官方下载（github.com）",
                                     fontSize = 13.sp,
                                 )

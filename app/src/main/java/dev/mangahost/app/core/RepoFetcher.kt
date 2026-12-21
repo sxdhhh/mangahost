@@ -23,7 +23,7 @@ import java.util.zip.ZipInputStream
  *  - **默认分支不统一**：`RESTful-mangadex-api` 是 `master`，其余 7 个是 `main`。
  *    所以分支用 [RepoInfo.branch]，并额外做 main/master 互兜底。
  *  - **镜像会挂**：ghfast.top 实测 connection closed（返回 000），
- *    已改为 ghproxy.net / gh-proxy.com 两个可用镜像 + codeload 直连。
+ *    已改为 xsadwsd.kdns.fr（最快，2026-12-21 实测）/ ghproxy.net / gh-proxy.com + codeload 直连。
  */
 object RepoFetcher {
     private const val TAG = "RepoFetcher"
@@ -35,6 +35,12 @@ object RepoFetcher {
 
     /** 镜像（返回 200 的两个）。 */
     private val MIRRORS = listOf(
+        "https://xsadwsd.kdns.fr/https://github.com",   // 实测最快（2026-12-21 ~725KB/s）
+        "https://ghproxy.net/https://github.com",
+        "https://gh-proxy.com/https://github.com",
+    )
+    /** API（api.github.com）用：xsadwsd 代理 API 会吃匿名限流 403，不给它。 */
+    private val API_MIRRORS = listOf(
         "https://ghproxy.net/https://github.com",
         "https://gh-proxy.com/https://github.com",
     )
@@ -144,11 +150,11 @@ object RepoFetcher {
         val branches = branchesOf(repoId)
         val apiBases = buildList {
             if (mirror) {
-                MIRRORS.forEach { add("$it/https://api.github.com/repos") }
+                API_MIRRORS.forEach { add("$it/https://api.github.com/repos") }
                 add("https://api.github.com/repos")
             } else {
                 add("https://api.github.com/repos")
-                MIRRORS.forEach { add("$it/https://api.github.com/repos") }
+                API_MIRRORS.forEach { add("$it/https://api.github.com/repos") }
             }
         }
         for (b in branches) {

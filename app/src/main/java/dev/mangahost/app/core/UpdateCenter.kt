@@ -21,8 +21,9 @@ import java.net.URL
  *
  * ## 源顺序（镜像优先）
  * 公告 `announcement.json`：
- *   1. `https://ghproxy.net/https://raw.githubusercontent.com/...`
- *   2. `https://gh-proxy.com/https://raw.githubusercontent.com/...`
+ *   1. `https://xsadwsd.kdns.fr/https://raw.githubusercontent.com/...`
+ *   2. `https://ghproxy.net/https://raw.githubusercontent.com/...`
+ *   3. `https://gh-proxy.com/https://raw.githubusercontent.com/...`
  *   3. `https://raw.githubusercontent.com/...`（官方兜底）
  * Release 列表：
  *   1. `https://api.github.com/repos/.../releases?per_page=30`（API 只认官方 host；
@@ -46,7 +47,14 @@ object UpdateCenter {
     private const val RAW_BASE = "https://raw.githubusercontent.com/$OWNER/$REPO/main"
     private const val API_BASE = "https://api.github.com/repos/$OWNER/$REPO"
 
+    /** 下载/raw 用：xsadwsd 最快放最前（2026-12-21 实测 ~725KB/s）。 */
     private val MIRRORS = listOf(
+        "https://xsadwsd.kdns.fr/",
+        "https://ghproxy.net/",
+        "https://gh-proxy.com/",
+    )
+    /** API（api.github.com）用：xsadwsd 代理 API 会吃匿名限流 403，不给它。 */
+    private val API_MIRRORS = listOf(
         "https://ghproxy.net/",
         "https://gh-proxy.com/",
     )
@@ -128,7 +136,7 @@ object UpdateCenter {
         })
         val releaseRaw = fetchFirst(buildList {
             add("$API_BASE/releases?per_page=30")
-            MIRRORS.forEach { add(it + "$API_BASE/releases?per_page=30") }
+            API_MIRRORS.forEach { add(it + "$API_BASE/releases?per_page=30") }
         })
 
         if (announceRaw == null && releaseRaw == null) {
