@@ -29,9 +29,11 @@ import dev.mangahost.app.ui.glass.FloatingBottomBarMode
 import dev.mangahost.app.ui.glass.GlassBackend
 import dev.mangahost.app.ui.glass.LocalPageBackdrop
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ContactsBook
+import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.icon.extended.Home
 import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.icon.extended.Update
@@ -139,13 +141,16 @@ fun MangahostShell() {
                 onSendToWatch = { navigator.push(MangaRoute.Upload(listOf(route.comicId))) },
             )
         }
-        entry<MangaRoute.Upload> {
-            // 第 5 轮：UploadPage（本轮占位，保证 Send 按钮可用）
-            AppScaffold(title = "上传到手表", onBack = { navigator.pop() }) { _ ->
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    MiuixText("上传到手表：第 5 轮接入", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                }
-            }
+        entry<MangaRoute.Upload> { route ->
+            UploadPage(comicIds = route.comicIds, onBack = { navigator.pop() })
+        }
+        entry<MangaRoute.Downloads> {
+            DownloadsPage(
+                onBack = { navigator.pop() },
+                onUploadToWatch = { ids ->
+                    if (ids.isNotEmpty()) navigator.push(MangaRoute.Upload(ids))
+                },
+            )
         }
     }
 }
@@ -209,6 +214,17 @@ private fun RootShell(navigator: MangaNavigator) {
         AppScaffold(
             title = selectedTab.title,
             modifier = Modifier.fillMaxSize(),
+            topBarActions = {
+                if (selectedTab == MainTab.HOME) {
+                    IconButton(onClick = { navigator.push(MangaRoute.Downloads) }) {
+                        Icon(
+                            imageVector = MiuixIcons.Extended.Download,
+                            contentDescription = "下载",
+                            tint = MiuixTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            },
             bottomBar = {
                 val backdrop = LocalPageBackdrop.current
                 val mode = when {

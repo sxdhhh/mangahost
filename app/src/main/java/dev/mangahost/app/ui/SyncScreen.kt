@@ -68,13 +68,13 @@ fun SyncScreen(modifier: Modifier = Modifier) {
         item { ConnCard(context) }
         item {
             TabRow(
-                tabs = listOf("本地漫画", "设备书架", "漫画源配置"),
+                tabs = listOf("设备书架", "漫画源配置"),
                 selectedTabIndex = tab,
                 onTabSelected = { tab = it },
                 modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
             )
         }
-        // 分段切换动画（淡入 + 横向微移，有始有终）：AnimatedContent 包住三个子页。
+        // 分段切换动画（淡入 + 横向微移，有始有终）：AnimatedContent 包住两个子页。
         item {
             AnimatedContent(
                 targetState = tab,
@@ -90,8 +90,7 @@ fun SyncScreen(modifier: Modifier = Modifier) {
             ) { page ->
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     when (page) {
-                        0 -> UploadSection()
-                        1 -> DataSection()
+                        0 -> DataSection()
                         else -> SyncSection(context)
                     }
                 }

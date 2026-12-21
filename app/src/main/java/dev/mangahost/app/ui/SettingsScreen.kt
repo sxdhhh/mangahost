@@ -9,12 +9,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.mangahost.app.core.AppSettings
+import dev.mangahost.app.core.ImageCache
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -81,6 +88,37 @@ fun SettingsScreen(
                 )
             }
         }
+        // ── 漫画图片缓存 ──────────────────────────────────────
+        item { SmallTitle("漫画图片缓存") }
+        item {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            var sizeText by remember { mutableStateOf(formatSize(ImageCache.diskSize(ctx))) }
+            var clarity by remember { mutableStateOf(AppSettings.imageClarity) }
+            LaunchedEffect(Unit) {
+                ImageCache.janitor(ctx)
+                sizeText = formatSize(ImageCache.diskSize(ctx))
+            }
+            Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                ArrowPreference(
+                    title = "清理图片缓存",
+                    summary = "当前 $sizeText",
+                    onClick = {
+                        ImageCache.clearDisk(ctx)
+                        sizeText = formatSize(ImageCache.diskSize(ctx))
+                    },
+                )
+                OverlayDropdownPreference(
+                    items = AppSettings.ImageClarity.entries.map { it.label },
+                    selectedIndex = clarity.ordinal,
+                    title = "图片清晰度",
+                    summary = clarity.label,
+                    onSelectedIndexChange = { idx ->
+                        clarity = AppSettings.ImageClarity.entries[idx]
+                        AppSettings.imageClarity = clarity
+                    },
+                )
+            }
+        }
         // ── 关于 ──────────────────────────────────────────────
         item { SmallTitle("关于") }
         item {
@@ -93,4 +131,12 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+/** 字节 → 「320 MB」。 */
+private fun formatSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L * 1024L -> String.format("%.2f GB", bytes / (1024.0 * 1024 * 1024))
+    bytes >= 1024L * 1024L -> "${bytes / (1024 * 1024)} MB"
+    bytes >= 1024L -> "${bytes / 1024} KB"
+    else -> "$bytes B"
 }

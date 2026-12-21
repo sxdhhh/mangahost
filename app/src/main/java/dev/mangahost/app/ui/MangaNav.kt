@@ -48,9 +48,12 @@ sealed interface MangaRoute : NavKey {
         val chapter: Int,
         val title: String,
     ) : MangaRoute
-    /** 上传到手表页（第 5 轮实现；先占位路由）。 */
+    /** 上传到手表页。 */
     @Serializable
     data class Upload(val comicIds: List<String>) : MangaRoute
+    /** 下载页（下载中 + 已下载）。 */
+    @Serializable
+    data object Downloads : MangaRoute
 }
 
 /**

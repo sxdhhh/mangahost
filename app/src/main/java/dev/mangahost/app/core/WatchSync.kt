@@ -95,6 +95,17 @@ object WatchSync {
         private set
     var syncStatus: String by mutableStateOf("")
         private set
+    /**
+     * 额外消息渲染钩子（上传协议 import_* 回执等）。
+     * 返回 true 表示已消费此消息，[onMessage] 不再走内置 type 分派。
+     */
+    @Volatile
+    var extraMessageHandler: ((JSONObject) -> Boolean)? = null
+
+    /** 供 [WatchUploader] 等调用：直接往手表发一条原始文本消息（不记 WatchSync 的日志）。 */
+    fun selfSendRaw(text: String, onResult: ((Boolean, String) -> Unit)? = null) {
+        WearableBridge.send(text, onResult)
+    }
     /** 删除请求进度（UI 显示；对话框取消时可回写「已取消」）。 */
     var deleteStatus: String by mutableStateOf("")
         internal set
@@ -515,6 +526,8 @@ object WatchSync {
             onTagMessage(tag, obj)
             return
         }
+        // 上传协议的 ack/result 优先给 WatchUploader
+        if (extraMessageHandler?.invoke(obj) == true) return
         when (obj.optString("type", "")) {
             "hs_pong" -> onHsPong(obj)
             "app_data_header" -> onAppDataHeader(obj)
