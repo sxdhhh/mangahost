@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -93,7 +94,8 @@ fun HomePage(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(rememberScrollState())
+            .overScrollVertical(),
     ) {
         // 顶栏高度（不含 BlurOverhang）：内容初始位置在顶栏下方
         Spacer(Modifier.height(topInset))

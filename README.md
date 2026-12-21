@@ -29,7 +29,7 @@ UI 以 [Miuix](https://github.com/compose-miuix-ui/miuix)（0.9.4-rc01）+ Monet
 版本号自 **N1** 起改为「下一代第 N 版」代号体系：
 - `versionName = N1 / N2 / N3 …`，下一个版本就是 **N2**、再下一个 **N3**，以此递增
 - `versionCode = 10000 + n`（N1 = `10001`、N2 = `10002` …），保证 Android 包管理升级判定单调递增
-- 唯一真相源是仓库根 `version.properties`（`versionName=N1`、`versionCode=10001`）；Gradle 构建与 CI 发布（tag / release 名）都读它
+- 唯一真相源是仓库根 `version.properties`（当前 `versionName=N2`、`versionCode=10002`）；Gradle 构建与 CI 发布（tag / release 名）都读它
 - `UpdateCenter` 支持 N 系列比较：同代比数字，旧 `vN` 代（如 v59 / v61）一律视为低于 N 系列
 
 ## 仓库清单
@@ -52,7 +52,7 @@ UI 以 [Miuix](https://github.com/compose-miuix-ui/miuix)（0.9.4-rc01）+ Monet
 底栏悬浮液态玻璃（56→64dp，tab 最小宽 88dp），Tab 依次为 **主页 / 漫画 / 同步 / 设置**，采用 `HorizontalPager` 平移动画 + miuix `NavDisplay` 子页转场（含预测性返回）。
 
 - **主页**：启动选项（上游仓库自绘可勾选列表 / 源下拉）、一键起服务 / 停止服务、状态（本机地址 / 本机 IP / 隧道 URL）、日志框（双引擎丝滑滚动）；整页可上下滑动
-- **漫画**：漫画浏览入口
+- **漫画**：漫画搜索与阅读（详见下方「漫画搜索与阅读」）：无源引导 / 搜索框 + 历史 / 瀑布流结果 / 详情 / 垂直拼图阅读 / 下载 / 上传手表
 - **同步**：腕上漫画（`moe.yzf.comic`）同步（见下）
 - **设置**：外观 / 同步（连接 AstroBox）/ 日志 / 关于
 
@@ -75,7 +75,7 @@ UI 以 [Miuix](https://github.com/compose-miuix-ui/miuix)（0.9.4-rc01）+ Monet
 - **书架拉取**：`request_data` → `app_data_*`（逐条 ACK）→ `cover_data_chunk` / `cover_done`（封面 `data:image/...;base64,` 解码渲染为 48dp 缩略图）
 - **删除**：`delete_item` / `delete_status`（协议 v1，二次确认弹窗，`requestId` 轮询最多 20s）
 - **分片**：`MAX_CHUNK = 24576`（避免 `sendMessage failed` 46KB 超限）；`fetch-chunk` 走 1.5s 看门狗 + go-back-N 重发（最多 6 轮）
-- **分栏**：同步页三段（本地漫画 / 设备书架 / 漫画源配置）；设备书架分「已缓存漫画 / 已安装源」并带切换动画
+- **分栏**：同步页两段（设备书架 / 漫画源配置；「本地漫画」栏已移除，上传统一走漫画页的上传页）；设备书架分「已缓存漫画 / 已安装源」并带切换动画
 - **手机与手表必须同包名且同签名**：本应用 `applicationId = moe.yzf.comic`（namespace 仍为 `dev.mangahost.app`），APK 与手表 RPK 使用同一把自签证书（SHA-1 `30:B5:E9:B2:26:12:6E:72:E6:B2:87:08:62:46:93:D0:78:1D:81:32`）
 
 ### AstroBox 本地 API（设置 → 连接 AstroBox）
@@ -89,6 +89,23 @@ UI 以 [Miuix](https://github.com/compose-miuix-ui/miuix)（0.9.4-rc01）+ Monet
 - 从仓库中的 `keystore/mangahost.jks` 导出 `sign/release/{private,certificate}.pem` → `yarn run release` → 产物改名 `moe.yzf.comic.rpk` + `.sha256`
 - 发 release 时与 `app-release.apk` 一起作为 release asset 上传（实测 v59 的 RPK：`versionCode 423`，内嵌证书与自签证书逐字节一致）
 
+### 漫画搜索与阅读（N2）
+- **无源引导**：`HostOrchestrator.state` 未就绪时居中卡片「还没有运行中的漫画源」+「去主页启动」；源就绪时 `snapshotFlow` 自动进搜索态
+- **搜索态**：居中「漫画搜索」+ miuix TextField（ImeAction.Search）+ 源切换控件（单源不可点；多源 `WindowDialog` 按钮列表）+ 搜索历史 chips（点击直搜 / 长按确认删除 / 过长展开收起）
+- **结果态**：顶部 sticky 搜索栏（返回 / 输入框 / 源名）+ 2 列瀑布流（封面 3:4、标题 ≤2 行）+ 触底加载更多；搜索框用 `SharedTransitionLayout` + `sharedBounds("search-box")` 真共享移位（320ms，返回反向）；搜索栏聚焦压暗 0→0.35 + 高度 44→56dp
+- **详情页**：AppScaffold 顶栏 + 封面共享元素（`cover-<id>`）+ tags FlowRow + ID/页数/章节；三按钮 继续阅读 / 下载（状态 AnimatedContent）/ 上传手表；章节行尾单话下载；章节名懒取
+- **阅读页**：AppScaffold 渐变模糊顶栏（内容从玻璃下穿过）、左 Back、右 Send 图标 → 上传；`LazyColumn` 无间隙垂直拼图；本地已下载优先，否则 Coil `AsyncImage`；`aspectRatio` 预估 + 解码回填真实比例；加载中 shimmer、失败 `Refresh` 重试；可见 ±2 预取（`memoryCachePolicy(DISABLED)` 只落盘）
+- **下载**：`MangaDownloader` 队列（2 本并发 / 每章 3 页并发 / 单页重试 3 次指数退避 / `.tmp` → rename / 断点续传）；文件落 `filesDir/comics/<sourceKey>/<comicId>/{cover.jpg, chapters/<n>/001.jpg…}`；重启 `resumePending`；下载页（进度 + 暂停/继续 + 已下载 2 列瀑布流 + 长按多选 删除 / 批量上传手表 / 取消多选）
+- **图片缓存**：Coil 3.7 单例，磁盘 `cacheDir/image_cache` LRU 上限 **1GB**（超限 `janitor` 自动清），内存 `maxMemory/8`；设置页「漫画图片缓存」分组：清理图片缓存（显示当前大小）+ 图片清晰度（原图 / 高清1280 / 中720 / 省流480）
+### 上传到手表（不改 bandcomic · `import_comic_*` 原版协议）
+- 依次：`import_comic_header`（single：`files`；multi：`chapters[].name="<num>　<名>"` + `files`）→ `import_header_ack`（5s × 3 重发）
+- `import_comic_chunk`（16KB 原始字节/片 base64；逐片停等 `import_chunk_ack(file,index)`，1.5s × 4 轮）
+- `import_comic_done` → `import_comic_result`（success / savedPages / error）；`WatchSync.extraMessageHandler` 转交回执；日志写 `AppLog` 分类 `post`
+- 上传页：连接状态 / 源（可切换）/ 将上传清单 /「先下发源配置再上传」LiquidSwitchRow（默认开）/ 进度 / 开始-取消 / 上传日志
+### 崩溃守卫与调试页
+- `App` 装 `Thread.setDefaultUncaughtExceptionHandler`：`CrashStore.save`（`filesDir/crash/last_crash.txt` + 归档最近 3 份）→ 立即 `CrashGuardActivity`（`NEW_TASK|CLEAR_TASK`）→ sleep 200ms → 交回系统；**正常启动不再显示崩溃页**
+- 崩溃守卫页：AppScaffold + 摘要 / 等宽横滚堆栈 / AppLog 尾部 / 复制日志 / 保存到本地（Downloads）/ 清空并退出
+- 调试页（设置 → 调试）：设备与版本卡 + 复制诊断信息 / 闪退测试（OOM、主线程 NPE、后台线程异常、IllegalStateException、StackOverflow、System.exit，均二次确认）/ 开发操作（清空日志、清空图片缓存、清空下载记录、清空搜索历史、写假崩溃、打开崩溃守卫页、导出日志到 Downloads）/ 调试开关（LiquidSwitchRow）
 ### 界面与交互
 - **顶栏**：所有页面用 `AppScaffold` 渐变模糊顶栏（miuix-blur `progressiveTextureBlur`），低版本自动降级毛玻璃
 - **底栏**：Kyant / InstallerX 移植的 `FloatingBottomBar` 液态玻璃，可拖拽切换带阻尼动画
@@ -158,13 +175,14 @@ Cloudflare 匿名 Quick Tunnel 按 IP 限流，触发后自动退避重试（20s
 
 ## 技术说明
 - **工程**：单 Activity + Jetpack Compose；核心逻辑在 `app/src/main/java/dev/mangahost/app/core/`，UI 在 `ui/`
-- **版本**：`version.properties`（`versionName=N1`、`versionCode=10001`）→ `app/build.gradle.kts`；CI 读同一文件；`UpdateCenter` 支持 N 系列 / 旧 vN 兼容比较
+- **版本**：`version.properties`（`versionName=N2`、`versionCode=10002`）→ `app/build.gradle.kts`；CI 读同一文件；`UpdateCenter` 支持 N 系列 / 旧 vN 兼容比较
 - **运行时**：`NodeRuntime`（`libnode.so` + `vhost.zip`）、`PythonRuntime`（`libpython3.14bin.so` + `pyroot.zip`，`-c` 引导 `backend.app.run`）
 - **隧道**：`TunnelManager`（`libcloudflared.so`，generation 令牌可取消 + 指数退避重试）+ `LocalForwarder`（固定监听 8790，换源只 retarget）
 - **同步**：`WearableBridge`（xms-wearable 1.4 封装，含包名/签名不匹配诊断）+ `WatchSync`（握手、源下发、书架、封面、删除、fetch 桥接）
 - **AstroBox**：`AstroBoxApi`（ed25519 配对 + 本地 API v2）+ `AstroBoxPage`
 - **日志**：`AppLog`（内存环形 2000 条 + 写入文件 + `server/同步/astrabox/appcall` 分类）+ `LogPage`（对齐 Praxis LogScreen）
 - **更新**：`UpdateCenter`（GitHub Releases / `announcement.json`，镜像优先，SharedPreferences 缓存；APK / RPK 下载与 SHA-256 校验）
+- **漫画/上传/崩溃**：`MangaRepository`（/config、search、detail、chapterImages）、`MangaSourceLoader`、`MangaStore`、`DownloadStore`、`MangaDownloader`、`ImageCache`（Coil 3）、`WatchUploader`、`CrashStore`、`CrashGuardActivity`、`DebugPage`
 - **动效**：`AutoFollowScroll`（双引擎）、`AppearancePage` / `SyncScreen` / `SyncBookShelf`（AnimatedContent 切换）、`Onboarding`（AGSL 光晕 + HyperCeiler 风格）
 - **构建**：GitHub Actions（JDK 21、R8、`assembleRelease`），`rpk` job 用仓库 keystore 导出签名并构建 bandcomic RPK；发版由 workflow_dispatch 勾选 `publish_release` 生成 Release（含 APK + RPK + sha256），tag 用 `version.properties` 的 `versionName`
 

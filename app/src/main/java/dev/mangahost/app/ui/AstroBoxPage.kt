@@ -42,6 +42,7 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
  * 设置 → 连接 AstroBox / 安装自签 RPK（独立下级页，走 `AppScaffold` 渐变模糊顶栏 + 返回转场）。
@@ -83,7 +84,7 @@ fun AstroBoxPage(onBack: () -> Unit) {
         onBack = onBack,
     ) { _ ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().overScrollVertical(),
             contentPadding = PaddingValues(
                 top = LocalTopBarInset.current,
                 bottom = 24.dp + LocalScrollBottomLimit.current,

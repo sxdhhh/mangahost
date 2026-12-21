@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import androidx.compose.ui.unit.dp
 import dev.mangahost.app.core.AppSettings
 import dev.mangahost.app.core.ImageCache
@@ -49,6 +50,7 @@ fun SettingsScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
+            .overScrollVertical()
             .background(MiuixTheme.colorScheme.surface),
         state = listState,
         contentPadding = PaddingValues(

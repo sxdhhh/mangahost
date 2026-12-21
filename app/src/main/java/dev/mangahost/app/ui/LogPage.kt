@@ -59,6 +59,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ExpandLess
 import top.yukonga.miuix.kmp.icon.extended.ExpandMore
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -169,7 +170,7 @@ fun LogPage(onBack: () -> Unit) {
                     if (revealed >= list.size) list else list.take(revealed)
                 }
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().overScrollVertical(),
                     state = listState,
                     contentPadding = PaddingValues(bottom = bottomLimit + 16.dp),
                 ) {

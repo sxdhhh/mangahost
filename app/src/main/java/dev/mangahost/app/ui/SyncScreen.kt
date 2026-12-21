@@ -43,6 +43,7 @@ import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import androidx.compose.ui.state.ToggleableState
 
 /**
@@ -62,6 +63,7 @@ fun SyncScreen(modifier: Modifier = Modifier) {
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
+            .overScrollVertical()
             .background(MiuixTheme.colorScheme.surface),
         contentPadding = PaddingValues(top = topInset, bottom = 24.dp + bottomLimit),
     ) {
