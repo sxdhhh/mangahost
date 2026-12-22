@@ -60,6 +60,10 @@ fun UploadPage(
     // 本地已下载的漫画（有章节页的）
     var localBooks by remember { mutableStateOf<List<DownloadTask>>(emptyList()) }
     var picked by remember { mutableStateOf<Set<String>>(comicIds.toSet()) }
+    // 线上上传（保留路径，默认关）：本地没有下载时从源拉取
+    var online by remember { mutableStateOf(false) }
+    var sources by remember { mutableStateOf<List<dev.mangahost.app.core.MangaSource>>(emptyList()) }
+    var srcKey by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         WatchUploader.install()
         val all = DownloadStore.tasks().filter { t ->
@@ -70,6 +74,13 @@ fun UploadPage(
         localBooks = all
         // 入口没指定 → 默认全选（用户可直接点开始）
         if (comicIds.isEmpty()) picked = all.map { it.comicId }.toSet()
+    }
+    LaunchedEffect(online) {
+        if (!online || sources.isNotEmpty()) return@LaunchedEffect
+        val base = (dev.mangahost.app.core.HostOrchestrator.state as? dev.mangahost.app.core.HostOrchestrator.State.Ready)?.localUrl
+        val list = if (base != null) dev.mangahost.app.core.MangaSourceLoader.load(base) else null
+        sources = list ?: emptyList()
+        if (srcKey.isEmpty()) srcKey = sources.firstOrNull()?.key ?: ""
     }
     val targets = remember(localBooks, picked) {
         localBooks.filter { it.comicId in picked }
@@ -148,12 +159,56 @@ fun UploadPage(
                         items = WatchUploader.Resolution.entries.map { it.label },
                         selectedIndex = uploadRes.ordinal,
                         title = "上传分辨率",
-                        summary = uploadRes.label + (uploadRes.widthPx?.let { " · 宽 ${it}px" } ?: " · 不缩放"),
+                        summary = when (uploadRes) {
+                            WatchUploader.Resolution.FOLLOW_WATCH ->
+                                "跟随手表 · 宽 ${WatchSync.watchImageSize}px / q${WatchSync.watchImageQuality}"
+                            WatchUploader.Resolution.ORIGINAL -> "原图 · 不缩放"
+                            else -> uploadRes.label + " · 宽 ${uploadRes.widthPx}px / q${uploadRes.quality}"
+                        },
                         onSelectedIndexChange = { idx ->
                             uploadRes = WatchUploader.Resolution.entries[idx]
                             WatchUploader.resolution = uploadRes
                         },
                     )
+                }
+            }
+            // 线上上传（保留路径，默认关）
+            item {
+                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), colors = CardDefaults.defaultColors()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                MiuixText("线上上传（从源拉取）", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                MiuixText(
+                                    if (online) "本地没有的页会从源拉取（需要源可用）"
+                                    else "默认关闭：只用手机已下载的本地文件",
+                                    fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+                            TextButton(
+                                text = if (online) "已开启" else "已关闭",
+                                onClick = { online = !online },
+                            )
+                        }
+                        if (online) {
+                            if (sources.isEmpty()) {
+                                MiuixText(
+                                    "没有可用源（先在主页面启动一个源）",
+                                    fontSize = 12.sp, color = MiuixTheme.colorScheme.error,
+                                )
+                            } else {
+                                OverlayDropdownPreference(
+                                    items = sources.map { it.name },
+                                    selectedIndex = sources.indexOfFirst { it.key == srcKey }.coerceAtLeast(0),
+                                    title = "线上源",
+                                    summary = sources.firstOrNull { it.key == srcKey }?.name ?: srcKey,
+                                    onSelectedIndexChange = { idx ->
+                                        sources.getOrNull(idx)?.let { srcKey = it.key }
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
             }
             // 断点续传
@@ -165,9 +220,9 @@ fun UploadPage(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                MiuixText("存在未完成的上传", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                MiuixText("上次上传未完成", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                                 MiuixText(
-                                    "再点开始上传将从断点继续，只补未传的页",
+                                    "手表端暂存目录在重启/取消后会被清，再点开始将整本重传",
                                     fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 )
                             }
@@ -195,9 +250,10 @@ fun UploadPage(
                             text = "本 ${snap.doneBooks}/${snap.totalBooks}  ·  页 ${snap.donePages}/${snap.totalPages}",
                             fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
-                        if (snap.resumedPages > 0) {
+                        if (snap.windowed || snap.imageWidth > 0) {
                             MiuixText(
-                                text = "续传：已跳过 ${snap.resumedPages} 页",
+                                text = (if (snap.windowed) "滑窗 window=${snap.window}" else "逐片停等") +
+                                    " · 压缩 ${if (snap.imageWidth > 0) "宽${snap.imageWidth}px" else "原图"}/q${snap.imageQuality}",
                                 fontSize = 11.sp, color = MiuixTheme.colorScheme.primary,
                             )
                         }
@@ -216,7 +272,13 @@ fun UploadPage(
                     Button(
                         onClick = {
                             if (!snap.running && targets.isNotEmpty()) {
-                                WatchUploader.start(ctx, targets.map { it.comicId }, uploadSource = false)
+                                val src = sources.firstOrNull { it.key == srcKey }
+                                WatchUploader.start(
+                                    ctx, targets.map { it.comicId },
+                                    uploadSource = false,
+                                    online = online && src != null,
+                                    src = src,
+                                )
                                 hasCp = WatchUploader.hasCheckpoint(ctx)
                             }
                         },

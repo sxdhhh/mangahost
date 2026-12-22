@@ -90,6 +90,26 @@ object WatchSync {
     var watchPreferBridge: Boolean? by mutableStateOf(null)
         private set
 
+    /**
+     * 手表握手声明的能力（hs_pong.caps）与设置（hs_pong.settings）。
+     *
+     * 官方插件（bandcomic_AstroBox-Plugin event_handler.rs）就是按这些值决定上传方式：
+     *  - `importWindow`：滑窗接收窗口（1..16，手表默认 4）；无此字段 = 旧版，走逐片停等
+     *  - `importChapterProtocol`：是否支持 importChapterProtocol 事务
+     *  - `imageSize` / `imageQuality`：手表端图片设置（默认 480 / 50），上传前按它压缩
+     */
+    var watchImportWindow: Int by mutableStateOf(0)
+        private set
+    var watchImportChapterProtocol: Boolean by mutableStateOf(false)
+        private set
+    var watchImageSize: Int by mutableStateOf(480)
+        private set
+    var watchImageQuality: Int by mutableStateOf(50)
+        private set
+    /** 握手代次：每次收到 hs_pong 递增。手表重启/重连后 stage 目录会被清，断点必须作废。 */
+    var handshakeGeneration: Int by mutableStateOf(0)
+        private set
+
     /** 本次 /config 下发的 apiUrl 是否被改写过（回环 → 手机 LAN 地址）。 */
     var catalogRewritten: Boolean by mutableStateOf(false)
         private set
@@ -555,6 +575,13 @@ object WatchSync {
         val settings = obj.optJSONObject("settings")
         val prefer = settings?.optBoolean("preferBridge", false) ?: false
         watchPreferBridge = prefer
+        // 手表能力与图片设置（官方插件同款读取）
+        val caps = obj.optJSONObject("caps")
+        watchImportWindow = (caps?.optInt("importWindow", 0) ?: 0).coerceIn(0, 16)
+        watchImportChapterProtocol = (caps?.optInt("importChapterProtocol", 0) ?: 0) == 1
+        watchImageSize = (settings?.optString("imageSize", "")?.toIntOrNull() ?: 480).coerceIn(120, 2048)
+        watchImageQuality = (settings?.optString("imageQuality", "")?.toIntOrNull() ?: 50).coerceIn(10, 100)
+        handshakeGeneration += 1
         handshakeMessage = if (prefer) "已握手（手表已开网桥）"
         else "已握手（手表直连模式；手表看得到手机地址才能取数据，否则请开网桥）"
         log("握手成功（收到 hs_pong）preferBridge=$prefer")

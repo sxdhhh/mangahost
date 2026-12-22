@@ -11,15 +11,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
@@ -27,66 +27,73 @@ import kotlin.coroutines.resume
 /**
  * 上传到手表（bandcomic `import_comic_*` 协议；**不改 bandcomic**）。
  *
+ * ## 协议（对齐官方插件 bandcomic_AstroBox-Plugin `event_handler.rs`）
+ *
  * ```
  * ① header  {type:import_comic_header, sessionId, name, mode, files 或 chapters,
- *            importChapterProtocol:1, operation, bookId, stageId, revision}
+ *            importChapterProtocol:1, operation, bookId, stageId, revision,
+ *            wchunks:<总片数>}                       ← 滑窗会话标记
  *    ← import_header_ack {type,name,sessionId,session}
- * ② chunk   {type:import_comic_chunk, sessionId, name, file, index, total, data:base64}
- *    ← import_chunk_ack {type,name,file,index,sessionId}
+ * ② chunk   {type:import_comic_chunk, sessionId, name, file, index, total, gseq, data}
+ *    ← import_chunk_ack {type,name,sessionId,ack}   ← 累计 ACK：ack = 下一个仍缺失的 gseq
  * ③ done    {type:import_comic_done, sessionId, name}
  *    ← import_comic_result {type,sessionId,name,success,savedPages,totalPages,failedFiles,indexSuccess,error}
  * ```
  *
- * ## 为什么要带 `importChapterProtocol`
+ * ## 为什么用滑窗（官方同款）
  *
- * 手表端（bandcomic `src/components/dataBridge.js`）只有看到 `importChapterProtocol != null` 才走
- * `beginComicImport` 事务路径：
- * - 有 `stageId` 独立暂存目录，提交前不动书架；
- * - 提交时 `validateVersion` 逐页校验；
- * - 带同一个 `stageId` 重发 header → 直接复用该目录（**断点续传**）。
+ * 手表端 `handleImportComicChunk` 收到分片**立刻回 ack，不等写盘**（`startImportWrite`
+ * 异步无背压）。逐片停等时每片都要等一次 BLE 往返，慢；而全速发片又会把解码/写盘队列
+ * 堆爆内存触发重启。官方插件的解法是**滑窗 + 累计 ACK**：任一时刻最多 `window` 帧在途，
+ * 接收方按 `gseq` 乱序缓存、按连续前沿消费，每收一帧回一个累计 ACK（`ack` = 下一个仍缺失
+ * 的 gseq）。窗口大小由手表握手 `caps.importWindow` 声明（bandcomic 默认 4）。
  *
- * 不带它就走旧 `updateComicsIndex` 路径：无事务、无校验、中断即丢。
+ * ## 为什么按手表设置压缩
  *
- * ## 为什么要限速（写盘背压）
+ * 官方插件按 `hs_pong.settings.imageSize / imageQuality`（bandcomic 默认 480 / 50）压缩，
+ * 我们之前固定 720p / 85，单页体积大 4~8 倍 → 分片数、解码内存、写盘耗时全部放大。
  *
- * 手表端收到分片后 **立即回 ack，不等写盘**：`handleImportComicChunk` →
- * `consumeImportChunk` → 收齐一页就 `startImportWrite`（异步无背压，`inflightWrites` 只加不减）。
- * 本端若按 ack 全速发片，手表端的解码 + 文件写入队列会不断堆积，内存峰值叠加到整页
- * base64 字符串上，最终触发重启。所以每页之间插入 [PAGE_GAP_MS] 的节流间隔，让手表写盘追上。
+ * ## 为什么不做跨会话续传
+ *
+ * 手表端 `cancelCurrentImport` 会 `abortComicImport` 删掉旧 stage 目录，重启后
+ * `cleanTempFiles` 也会清掉不在 comics.json 里的孤儿目录（`protectDir` 只在内存里）。
+ * 所以「跳过已传页」必然导致手表 stage 为空 → `commitComicImport` 校验失败 →
+ * 「索引更新失败：文件未完整保存，旧章节已保留」。官方插件重启后也是**全量重传**。
  */
 object WatchUploader {
-    /** 上传分辨率：上传前按目标宽度缩放并重编码 JPEG（降低手表端解析/落盘压力、减少分片数）。 */
-    enum class Resolution(val label: String, val widthPx: Int?) {
-        ORIGINAL("原图", null),
-        W1080("1080p", 1080),
-        W720("720p", 720),
-        W480("480p", 480),
+    /**
+     * 上传分辨率。
+     * - [FOLLOW_WATCH]：跟随手表设置（`hs_pong.settings.imageSize/imageQuality`，官方同款，默认）
+     * - 其余：手动指定目标宽度（质量 85）
+     */
+    enum class Resolution(val label: String, val widthPx: Int?, val quality: Int?) {
+        FOLLOW_WATCH("跟随手表", null, null),
+        ORIGINAL("原图", null, null),
+        W1080("1080p", 1080, 85),
+        W720("720p", 720, 85),
+        W480("480p", 480, 85),
     }
 
-    var resolution: Resolution by mutableStateOf(Resolution.W720)
+    var resolution: Resolution by mutableStateOf(Resolution.FOLLOW_WATCH)
 
     private const val TAG = "Upload"
-    private const val CHUNK_BYTES = 16 * 1024
+    /** 分片大小（base64 字符）。官方 32768；本端 WearableBridge 实测 46KB 帧超限，取 24576。 */
+    private const val CHUNK_CHARS = 24576
     private const val ACK_TIMEOUT_MS = 5000L
     private const val CHUNK_ACK_TIMEOUT_MS = 1500L
     private const val CHUNK_MAX_ROUNDS = 4
     private const val HEADER_MAX_ROUNDS = 3
-
-    /** 每页发完后的节流间隔：给手表端异步写盘（base64 解码 + 文件写入）留出时间。 */
+    /** 滑窗：单次 ACK 等待（官方 ackTimeout 3000ms）。 */
+    private const val WINDOW_ACK_TIMEOUT_MS = 3000L
+    /** 滑窗：ACK 超时/停滞的最大重发次数（官方 maxRetry 5）。 */
+    private const val WINDOW_MAX_RETRY = 5
+    /** 滑窗：窗口上限（官方 clamp 1..16；手表默认 4）。 */
+    private const val WINDOW_MAX = 16
+    /** 每页发完后的节流间隔（逐片停等路径用）。 */
     private const val PAGE_GAP_MS = 120L
-    /**
-     * 分片突发上限与停顿（2026-12-22 用户要求）：
-     * 手表端 `handleImportComicChunk` 收到分片立刻回 ack，但 `startImportWrite` 是
-     * 异步无背压（`inflightWrites` 只增不减），全速发片会堆积整页 base64 + 解码 +
-     * 写盘队列 → 内存峰值触发重启。每发 4 片停 2s，让手表把写盘队列清掉。
-     */
-    private const val CHUNK_BURST = 4
-    private const val CHUNK_BURST_GAP_MS = 2000L
-
     /** 手表端 `importChapterProtocol` 常量（bandcomic `comicImport.js`）。 */
     private const val CHAPTER_IMPORT_PROTOCOL = 1
-
-    /** 断点续传状态持久化文件名（放在 filesDir 下）。 */
+    /** 断点记录文件名（仅用于 UI 提示「存在未完成的上传」，不再用于跳过已传页）。 */
     private const val CHECKPOINT_FILE = "watch_upload_checkpoint.json"
 
     /** 上传进度快照（UI 观察）。 */
@@ -100,6 +107,13 @@ object WatchUploader {
         val resumedPages: Int = 0,
         val error: String? = null,
         val finished: Boolean = false,
+        /** 本次是否走滑窗协议（false = 手表未声明 importWindow，走逐片停等）。 */
+        val windowed: Boolean = false,
+        /** 本次窗口大小。 */
+        val window: Int = 0,
+        /** 本次实际使用的压缩参数（宽 / 质量）。 */
+        val imageWidth: Int = 0,
+        val imageQuality: Int = 0,
     )
 
     var snapshot: Snapshot by mutableStateOf(Snapshot())
@@ -112,6 +126,9 @@ object WatchUploader {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     private val pending = ConcurrentHashMap<String, (JSONObject) -> Unit>()
+    /** 滑窗累计 ACK 通道（每次上传新建）。 */
+    @Volatile private var ackChannel: Channel<Int>? = null
+    @Volatile private var ackSession: String = ""
 
     /** 在 App.onCreate 或页面进入时调用：挂上 [WatchSync.extraMessageHandler]。 */
     fun install() {
@@ -121,11 +138,19 @@ object WatchUploader {
     private fun dispatch(obj: JSONObject): Boolean {
         val t = obj.optString("type", "")
         if (t != "import_header_ack" && t != "import_chunk_ack" && t != "import_comic_result") return false
-        val key = when (t) {
-            "import_header_ack" -> "ack-header:" + obj.optString("sessionId", obj.optString("session", ""))
-            "import_chunk_ack" -> "ack-chunk:" + obj.optString("sessionId", obj.optString("session", "")) + ":" + obj.optString("file", "") + ":" + obj.optInt("index", -1)
-            else -> "result:" + obj.optString("sessionId", obj.optString("session", ""))
+        val sid = obj.optString("sessionId", obj.optString("session", ""))
+        if (t == "import_chunk_ack") {
+            // 滑窗会话：ack 是累计值（下一个仍缺失的 gseq），没有 file/index
+            if (obj.has("ack") && sid == ackSession) {
+                val ack = obj.optInt("ack", -1)
+                if (ack >= 0) ackChannel?.trySend(ack)
+                return true
+            }
+            val key = "ack-chunk:$sid:" + obj.optString("file", "") + ":" + obj.optInt("index", -1)
+            pending.remove(key)?.invoke(obj)
+            return true
         }
+        val key = if (t == "import_header_ack") "ack-header:$sid" else "result:$sid"
         val waiter = pending.remove(key)
         if (waiter != null) {
             waiter(obj)
@@ -138,31 +163,29 @@ object WatchUploader {
     /** 当前是否在跑。 */
     fun isRunning(): Boolean = snapshot.running
 
-    /** 取消：停止发片（**保留断点**，下次可续传）。 */
+    /** 取消：停止发片。 */
     fun cancel() {
         job?.cancel()
         job = null
         pending.clear()
+        ackChannel?.close()
+        ackChannel = null
         snapshot = snapshot.copy(running = false)
-        addLog("已取消上传（断点已保留，可续传）")
+        addLog("已取消上传")
     }
 
-    /** 清空断点（放弃续传）。 */
+    /** 清空断点记录（放弃提示）。 */
     fun clearCheckpoint(ctx: Context) {
         runCatching { File(ctx.filesDir, CHECKPOINT_FILE).delete() }
     }
 
-    /** 是否有可续传的断点。 */
+    /** 是否有未完成的上传记录（仅提示用；下次上传仍会全量重传）。 */
     fun hasCheckpoint(ctx: Context): Boolean = runCatching {
         File(ctx.filesDir, CHECKPOINT_FILE).let { it.isFile && it.length() > 0L }
     }.getOrDefault(false)
 
     /**
-     * 开始上传（纯本地，2026-12-22 用户要求）。
-     *
-     * 手机已下载的漫画直接传，**不需要任何源**：名称/封面/章节/页数全部从
-     * [DownloadStore] 的本地文件（meta.json + chapters/<n>/xxx.jpg）读，不再
-     * 调 `MangaRepository.detail/chapterImages`，也不依赖 HostOrchestrator。
+     * 开始上传（纯本地，不依赖任何源）。
      *
      * @param uploadSource 是否先下发源配置（WatchSync.sendSelectedSources，可选）
      */
@@ -171,13 +194,17 @@ object WatchUploader {
         comicIds: List<String>,
         uploadSource: Boolean = false,
         sourceKeyHint: String? = null,
+        /** 线上上传：本地没有已下载页时，从源（[MangaSource]）拉取。默认 false = 纯本地。 */
+        online: Boolean = false,
+        /** 线上上传用的源（online=true 时必填）。 */
+        src: MangaSource? = null,
     ) {
         if (snapshot.running) return
         install()
         job = scope.launch {
             snapshot = Snapshot(running = true, totalBooks = comicIds.size)
             logs = emptyList()
-            addLog("开始上传 ${comicIds.size} 本（本地已下载）")
+            addLog("开始上传 ${comicIds.size} 本（${if (online) "线上：源 ${src?.name ?: "?"}" else "本地已下载"}）")
             if (uploadSource) {
                 addLog("先下发源配置到手表…")
                 runCatching { WatchSync.sendSelectedSources() }
@@ -185,7 +212,10 @@ object WatchUploader {
             var doneBooks = 0
             for (cid in comicIds) {
                 if (!snapshot.running) break
-                val ok = runCatching { uploadLocal(ctx, cid, sourceKeyHint) }.getOrElse { t ->
+                val ok = runCatching {
+                    if (online && src != null) uploadOnline(ctx, src, cid)
+                    else uploadLocal(ctx, cid, sourceKeyHint)
+                }.getOrElse { t ->
                     addLog("异常：${t.message}")
                     false
                 }
@@ -197,15 +227,100 @@ object WatchUploader {
         }
     }
 
+    /**
+     * 线上上传（保留的旧路径）：本地没有下载时从源拉详情/章节图，再走同一套滑窗协议。
+     *
+     * 用户要求「线上上传的话应该还要保留」：默认走本地，只有显式选线上才用这条。
+     */
+    private suspend fun uploadOnline(ctx: Context, src: MangaSource, comicId: String): Boolean {
+        val d = MangaRepository.detail(src, comicId).getOrNull()
+        if (d == null) { addLog("详情失败：$comicId"); return false }
+        snapshot = snapshot.copy(title = d.name)
+        val sessionId = "mh_" + System.currentTimeMillis() + "_" + (0..9999).random()
+        val totalChapters = d.totalChapters.coerceAtLeast(1)
+        if (totalChapters > 1) {
+            val chapters = ArrayList<Pair<Int, ChapterImages>>()
+            for (ch in 1..totalChapters) {
+                val ci = MangaRepository.chapterImages(src, comicId, ch).getOrNull()
+                if (ci == null) { addLog("章节 $ch 列表失败"); continue }
+                chapters.add(ch to ci)
+            }
+            if (chapters.isEmpty()) { addLog("没有任何可上传章节：${d.name}"); return false }
+            val chJson = JSONArray()
+            val allFiles = ArrayList<Pair<String, File>>()
+            val tmpRoot = File(ctx.cacheDir, "upload_online/$comicId")
+            for ((num, ci) in chapters) {
+                val rawTitle = ci.title.trim().ifBlank { "第${num}章" }
+                val cleanTitle = rawTitle.map { if (it in "\\/:*?\"<>|") '_' else it }.joinToString("")
+                val chapName = num.toString() + "　" + cleanTitle
+                val files = ci.urls.indices.map { (it + 1).toString() }
+                chJson.put(JSONObject().apply {
+                    put("chapterNum", num)
+                    put("title", cleanTitle)
+                    put("name", chapName)
+                    put("pageCount", ci.urls.size)
+                    put("files", JSONArray(files))
+                })
+                ci.urls.forEachIndexed { i, u ->
+                    val f = File(tmpRoot, "$num/${i + 1}.jpg")
+                    if (!f.isFile || f.length() == 0L) {
+                        f.parentFile?.mkdirs()
+                        val bytes = fetchBytes(u)
+                        if (bytes != null) f.writeBytes(bytes)
+                    }
+                    allFiles.add((chapName + "/" + (i + 1)) to f)
+                }
+            }
+            val header = JSONObject().apply {
+                put("type", "import_comic_header")
+                put("sessionId", sessionId)
+                put("name", d.name)
+                put("mode", "multi")
+                put("chapters", chJson)
+            }
+            return doUploadFiles(ctx, src.key, comicId, d.name, allFiles, sessionId, header)
+        }
+        val images = MangaRepository.chapterImages(src, comicId, 1).getOrNull()
+        if (images == null) { addLog("章节图列表失败：${d.name}"); return false }
+        val files = images.urls.indices.map { (it + 1).toString() }
+        val header = JSONObject().apply {
+            put("type", "import_comic_header")
+            put("sessionId", sessionId)
+            put("name", d.name)
+            put("mode", "single")
+            put("files", JSONArray(files))
+        }
+        val tmpRoot = File(ctx.cacheDir, "upload_online/$comicId/1")
+        val all = images.urls.mapIndexed { i, u ->
+            val f = File(tmpRoot, "${i + 1}.jpg")
+            if (!f.isFile || f.length() == 0L) {
+                f.parentFile?.mkdirs()
+                val bytes = fetchBytes(u)
+                if (bytes != null) f.writeBytes(bytes)
+            }
+            (i + 1).toString() to f
+        }
+        return doUploadFiles(ctx, src.key, comicId, d.name, all, sessionId, header)
+    }
+
+    /** 线上上传用：HTTP 取字节。 */
+    private fun fetchBytes(url: String): ByteArray? = runCatching {
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 10000; c.readTimeout = 30000
+        c.setRequestProperty("Accept-Encoding", "identity")
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 mangahost")
+        try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else null } finally { runCatching { c.disconnect() } }
+    }.getOrNull()
+
     private fun addLog(msg: String) {
         logs = logs + msg
         AppLog.i(TAG, msg, AppLog.Category.POST)
     }
 
     /**
-     * 纯本地上传（不依赖源）：从 [DownloadStore] 读本地已下载的漫画。
+     * 纯本地上传：从 [DownloadStore] 读本地已下载的漫画。
      *
-     * 目录约定（见 DownloadStore）：filesDir/comics/<sourceKey>/<comicId>/
+     * 目录约定：filesDir/comics/<sourceKey>/<comicId>/
      *   meta.json、cover.jpg、chapters/<n>/001.jpg…
      */
     private suspend fun uploadLocal(ctx: Context, comicId: String, sourceKeyHint: String?): Boolean {
@@ -222,24 +337,18 @@ object WatchUploader {
         val meta = LocalMeta.load(dir)
         val name = meta?.name?.ifBlank { null } ?: task?.name?.ifBlank { null } ?: comicId
         snapshot = snapshot.copy(title = name)
-        // 本地章节：chapters/<n>/ 目录（数字目录名）
-        val chapterNums = dir.listFiles()
-            ?.filter { it.isDirectory && it.name.toIntOrNull() != null }
-            ?.map { it.name.toInt() }
-            ?.sorted()
-            ?: emptyList()
         val chapDirs = File(dir, "chapters").listFiles()
             ?.filter { it.isDirectory && it.name.toIntOrNull() != null }
             ?.map { it.name.toInt() }
             ?.sorted()
-            ?: chapterNums
+            ?: emptyList()
         if (chapDirs.isEmpty()) { addLog("本地没有可上传的章节：$name"); return false }
         val sessionId = "mh_" + System.currentTimeMillis() + "_" + (0..9999).random()
-        val isMulti = chapDirs.size > 1
         val titleMap = meta?.chapterTitles ?: emptyMap()
-        return if (isMulti) uploadLocalMulti(ctx, sourceKey, comicId, name, chapDirs, titleMap, sessionId)
-        else uploadLocalSingle(ctx, sourceKey, comicId, name, chapDirs.first(), titleMap, sessionId)
+        return if (chapDirs.size > 1) uploadLocalMulti(ctx, sourceKey, comicId, name, chapDirs, titleMap, sessionId)
+        else uploadLocalSingle(ctx, sourceKey, comicId, name, chapDirs.first(), sessionId)
     }
+
     private fun localPages(ctx: Context, sourceKey: String, comicId: String, chapter: Int): List<File> {
         val dir = DownloadStore.chapterDir(ctx, sourceKey, comicId, chapter)
         if (!dir.isDirectory) return emptyList()
@@ -248,10 +357,10 @@ object WatchUploader {
             ?.sortedBy { it.name }
             ?: emptyList()
     }
+
     /** 单章：mode=single，files=["1","2",…] */
     private suspend fun uploadLocalSingle(
-        ctx: Context, sourceKey: String, comicId: String, name: String, chapter: Int,
-        titleMap: Map<Int, String>, sessionId: String,
+        ctx: Context, sourceKey: String, comicId: String, name: String, chapter: Int, sessionId: String,
     ): Boolean {
         val pages = localPages(ctx, sourceKey, comicId, chapter)
         if (pages.isEmpty()) { addLog("本地没有页：$name 第${chapter}章"); return false }
@@ -266,6 +375,7 @@ object WatchUploader {
         val all = pages.mapIndexed { i, f -> (i + 1).toString() to f }
         return doUploadFiles(ctx, sourceKey, comicId, name, all, sessionId, header)
     }
+
     /** 多章：mode=multi，chapters[].name = "<num>　<清洗后的标题>" */
     private suspend fun uploadLocalMulti(
         ctx: Context, sourceKey: String, comicId: String, name: String, chapters: List<Int>,
@@ -279,8 +389,7 @@ object WatchUploader {
             val rawTitle = (titleMap[num] ?: "").trim().ifBlank { "第${num}章" }
             // 手表端 legacyComicImportPlan 严格校验：
             //   c.name === c.chapterNum + "　" + sanitizeFolderName(c.title.trim() || "第N章")
-            // 未清洗的标题含 \ / : * ? " < > | 会报「章节目录或页文件清单无效」→ 索引更新失败
-val cleanTitle = rawTitle.map { if (it in "\\/:*?\"<>|") '_' else it }.joinToString("")
+            val cleanTitle = rawTitle.map { if (it in "\\/:*?\"<>|") '_' else it }.joinToString("")
             val chapName = num.toString() + "　" + cleanTitle
             val files = pages.indices.map { (it + 1).toString() }
             chJson.put(JSONObject().apply {
@@ -302,100 +411,88 @@ val cleanTitle = rawTitle.map { if (it in "\\/:*?\"<>|") '_' else it }.joinToStr
         }
         return doUploadFiles(ctx, sourceKey, comicId, name, allFiles, sessionId, header)
     }
+
+    /** 本次上传实际使用的压缩参数。 */
+    private fun effectiveImage(): Pair<Int?, Int> {
+        val r = resolution
+        return when (r) {
+            Resolution.FOLLOW_WATCH -> WatchSync.watchImageSize to WatchSync.watchImageQuality
+            Resolution.ORIGINAL -> null to 100
+            else -> r.widthPx to (r.quality ?: 85)
+        }
+    }
+
+    /**
+     * 发 header → 等 ack → 发分片（滑窗 / 逐片停等）→ done → 等 result。
+     *
+     * 每次上传都用**新的 stageId**（手表端 stage 目录在重启/取消后会被清，跨会话续传不成立）。
+     */
     private suspend fun doUploadFiles(
         ctx: Context, sourceKey: String, comicId: String, name: String,
         allFiles: List<Pair<String, File>>, sessionId: String, header: JSONObject,
     ): Boolean {
         val bookId = bookIdOf(sourceKey, comicId)
-        val total = allFiles.size
+        val stageId = newStageId()
+        val (imgW, imgQ) = effectiveImage()
+        val window = WatchSync.watchImportWindow.coerceIn(0, WINDOW_MAX)
+        val windowed = window > 0
+        snapshot = snapshot.copy(
+            windowed = windowed, window = window,
+            imageWidth = imgW ?: 0, imageQuality = imgQ,
+        )
+        addLog(
+            "协议：${if (windowed) "滑窗 window=$window" else "逐片停等（手表未声明 importWindow）"}" +
+                " · 压缩 ${imgW?.let { "宽${it}px" } ?: "原图"}/q$imgQ",
+        )
 
-        // ── 断点：读已有 checkpoint，同 bookId + 同分辨率才复用 ──
-        val cp = Checkpoint.load(ctx)
-        val resumable = cp != null && cp.bookId == bookId && cp.revision == resolution.name
-        val stageId = if (resumable) cp!!.stageId else newStageId()
-        val doneSet: MutableSet<String> = if (resumable) cp!!.done.toMutableSet() else mutableSetOf()
-        if (resumable) {
-            addLog("续传：已传 ${doneSet.size}/$total 页（stage=${stageId.take(24)}…）")
-            snapshot = snapshot.copy(resumedPages = doneSet.size)
+        // ① 预编码：读本地 → 压缩 → base64 → 切片（滑窗需要先知道总片数 wchunks）
+        val chunked = ArrayList<Pair<String, List<String>>>()
+        var totalChunks = 0
+        var readFail = 0
+        for ((fileKey, f) in allFiles) {
+            val raw = f.takeIf { it.isFile && it.length() > 0L }?.let { runCatching { it.readBytes() }.getOrNull() }
+            if (raw == null) { addLog("本地文件读取失败：$fileKey"); readFail++; continue }
+            val bytes = shrink(raw, imgW, imgQ) ?: raw
+            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val parts = ArrayList<String>((b64.length + CHUNK_CHARS - 1) / CHUNK_CHARS)
+            var i = 0
+            while (i < b64.length) {
+                parts.add(b64.substring(i, minOf(b64.length, i + CHUNK_CHARS)))
+                i += CHUNK_CHARS
+            }
+            chunked.add(fileKey to parts)
+            totalChunks += parts.size
         }
+        if (chunked.isEmpty()) { addLog("没有可发送的页：$name"); return false }
+        if (readFail > 0) addLog("有 $readFail 页本地读取失败（已跳过）")
 
-        // ── header 补事务字段（手表端 importChapterProtocol 分支） ──
+        // ② header 补事务字段 + 滑窗标记
         header.put("importChapterProtocol", CHAPTER_IMPORT_PROTOCOL)
         header.put("operation", "replace_book")
         header.put("bookId", bookId)
         header.put("stageId", stageId)
-        header.put("revision", resolution.name)
+        header.put("revision", revisionTag(imgW, imgQ))
+        if (windowed) header.put("wchunks", totalChunks)
 
-        // ① header + ack
         if (!sendHeaderWithAck(sessionId, header)) {
             addLog("header 无 ack（$name）")
             return false
         }
 
-        // ② 分片（逐页，页间节流给手表写盘）
-        var donePages = doneSet.size
-        var localHits = 0
-        var skipped = 0
-        snapshot = snapshot.copy(donePages = donePages, totalPages = total)
-
-        for ((index, item) in allFiles.withIndex()) {
-            if (!snapshot.running) return false
-            val (fileKey, localFile) = item
-            // 断点：该页已完整发过（上次会话已 ack）→ 跳过，不重传
-            if (fileKey in doneSet) { skipped++; continue }
-
-            // 纯本地：只读已下载文件，不访问网络/源
-            var bytes = localFile.takeIf { it.isFile && it.length() > 0L }?.let { f ->
-                runCatching { f.readBytes() }.getOrNull()
-            }
-            if (bytes == null) { addLog("本地文件读取失败：$fileKey"); continue }
-            localHits++
-
-            // 上传前按选择的分辨率缩放并重编码（降低手表端解析峰值）
-            val shrunk = shrinkToWidth(bytes, resolution.widthPx)
-            if (shrunk != null) bytes = shrunk
-            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            val totalChunks = (b64.length + CHUNK_BYTES - 1) / CHUNK_BYTES
-            var ok = true
-            for (idx in 0 until totalChunks) {
-                val part = b64.substring(idx * CHUNK_BYTES, minOf(b64.length, (idx + 1) * CHUNK_BYTES))
-                val msg = JSONObject().apply {
-                    put("type", "import_comic_chunk")
-                    put("sessionId", sessionId)
-                    put("name", name)
-                    put("file", fileKey)
-                    put("index", idx)
-                    put("total", totalChunks)
-                    put("data", part)
-                }
-                if (!sendChunkWithAck(sessionId, fileKey, idx, msg)) {
-                    ok = false
-                    addLog("分片无 ack：$fileKey#$idx")
-                    break
-                }
-                // 每 4 片停 2s：手表端写盘无背压，给队列清空的时间（用户要求）
-                if ((idx + 1) % CHUNK_BURST == 0 && idx + 1 < totalChunks) {
-                    delay(CHUNK_BURST_GAP_MS)
-                }
-            }
-            if (ok) {
-                donePages++
-                doneSet.add(fileKey)
-                snapshot = snapshot.copy(donePages = donePages, totalPages = total)
-                // 每页写一次断点（中断后最多重传当前这一页）
-                Checkpoint.save(ctx, Checkpoint(bookId, stageId, resolution.name, doneSet.toList()))
-                // 写盘背压：让手表端异步写入追上来
-                delay(PAGE_GAP_MS)
-            } else {
-                // 本页失败：保留断点（已 done 的页都在），后续可续传
-                Checkpoint.save(ctx, Checkpoint(bookId, stageId, resolution.name, doneSet.toList()))
-                break
-            }
+        // ③ 发分片
+        val totalPages = chunked.size
+        snapshot = snapshot.copy(donePages = 0, totalPages = totalPages)
+        val ok = if (windowed) {
+            sendWindowed(sessionId, name, chunked, window, totalChunks)
+        } else {
+            sendStopAndWait(sessionId, name, chunked)
         }
-        addLog("来源：本地 $localHits 页 · 分辨率 ${resolution.label}")
-        if (skipped > 0) addLog("续传跳过已传 $skipped 页")
+        if (!ok) {
+            addLog("分片发送中断（$name）")
+            return false
+        }
 
-        // ③ done + result
+        // ④ done + result
         val done = JSONObject().apply {
             put("type", "import_comic_done")
             put("sessionId", sessionId)
@@ -404,7 +501,6 @@ val cleanTitle = rawTitle.map { if (it in "\\/:*?\"<>|") '_' else it }.joinToStr
         val result = sendWait("result:$sessionId", done, ACK_TIMEOUT_MS * 4)
         if (result == null) {
             addLog("done 无 result（$name）")
-            Checkpoint.save(ctx, Checkpoint(bookId, stageId, resolution.name, doneSet.toList()))
             return false
         }
         val success = result.optBoolean("success", false)
@@ -415,10 +511,128 @@ val cleanTitle = rawTitle.map { if (it in "\\/:*?\"<>|") '_' else it }.joinToStr
         } else {
             addLog("手表拒绝：$name → $err")
             snapshot = snapshot.copy(error = err.ifBlank { "手表拒绝" })
-            // 失败保留断点：下次可续传补齐
-            Checkpoint.save(ctx, Checkpoint(bookId, stageId, resolution.name, doneSet.toList()))
         }
         return success
+    }
+
+    /**
+     * 滑窗发送（官方 `windowedSender.js` / `transfer.rs` 同款）：
+     * 任一时刻最多 [window] 帧在途；收到累计 ACK（ack = 下一个仍缺失的 gseq）→ 窗口前移；
+     * ACK 停滞（重复 ACK）→ go-back-N 整窗重发一次；ACK 超时 → 整窗重发。
+     */
+    private suspend fun sendWindowed(
+        sessionId: String, name: String, chunked: List<Pair<String, List<String>>>,
+        window: Int, totalChunks: Int,
+    ): Boolean {
+        // 全局顺序：按文件顺序、文件内按片序
+        val order = ArrayList<Triple<String, Int, Int>>(totalChunks) // (fileKey, index, total)
+        for ((fileKey, parts) in chunked) {
+            for (ci in parts.indices) order.add(Triple(fileKey, ci, parts.size))
+        }
+        val ch = Channel<Int>(Channel.UNLIMITED)
+        ackChannel = ch
+        ackSession = sessionId
+        var base = 0          // 首个未确认 gseq（= 对端累计 ACK）
+        var next = 0          // 下一个待发 gseq
+        var retry = 0
+        var retxBase = -1
+        var sentFrontier = 0
+        var pagesDone = 0
+
+        suspend fun pump() {
+            while (next < base + window && next < totalChunks) {
+                val g = next
+                val (fileKey, ci, total) = order[g]
+                val msg = JSONObject().apply {
+                    put("type", "import_comic_chunk")
+                    put("sessionId", sessionId)
+                    put("name", name)
+                    put("file", fileKey)
+                    put("index", ci)
+                    put("total", total)
+                    put("gseq", g)
+                    put("data", chunked.first { it.first == fileKey }.second[ci])
+                }
+                next++
+                sentFrontier = maxOf(sentFrontier, next)
+                WatchSync.selfSendRaw(msg.toString())
+            }
+        }
+
+        try {
+            pump()
+            while (base < totalChunks) {
+                if (!snapshot.running) return false
+                val ack = withTimeoutOrNull(WINDOW_ACK_TIMEOUT_MS) { ch.receive() }
+                if (ack == null) {
+                    // ACK 超时：整窗重发（整窗全丢时没有重复 ACK 可依赖）
+                    retry++
+                    if (retry > WINDOW_MAX_RETRY) {
+                        addLog("滑窗 ACK 超时重发超限（base=$base/$totalChunks）")
+                        return false
+                    }
+                    next = base
+                    pump()
+                    continue
+                }
+                if (ack > base) {
+                    base = ack.coerceAtMost(totalChunks)
+                    next = maxOf(next, base)
+                    retry = 0
+                    retxBase = -1
+                    // 进度：按已确认的 gseq 折算到「页」（一个文件 = 一页）
+                    val doneFiles = order.take(base).map { it.first }.distinct().size
+                    if (doneFiles != pagesDone) {
+                        pagesDone = doneFiles
+                        snapshot = snapshot.copy(donePages = pagesDone, totalPages = chunked.size)
+                    }
+                    pump()
+                } else if (ack == base && next > base && retxBase != base) {
+                    // 严格重复 ACK = 停滞 → go-back-N 整窗重发（同一停滞点只重传一次）
+                    retxBase = base
+                    next = base
+                    pump()
+                }
+            }
+            snapshot = snapshot.copy(donePages = chunked.size, totalPages = chunked.size)
+            return true
+        } finally {
+            ackChannel = null
+            ackSession = ""
+            ch.close()
+        }
+    }
+
+    /** 逐片停等（手表未声明 importWindow 时的旧协议）。 */
+    private suspend fun sendStopAndWait(
+        sessionId: String, name: String, chunked: List<Pair<String, List<String>>>,
+    ): Boolean {
+        var pagesDone = 0
+        for ((fileKey, parts) in chunked) {
+            if (!snapshot.running) return false
+            var ok = true
+            for (idx in parts.indices) {
+                val msg = JSONObject().apply {
+                    put("type", "import_comic_chunk")
+                    put("sessionId", sessionId)
+                    put("name", name)
+                    put("file", fileKey)
+                    put("index", idx)
+                    put("total", parts.size)
+                    put("data", parts[idx])
+                }
+                if (!sendChunkWithAck(sessionId, fileKey, idx, msg)) {
+                    ok = false
+                    addLog("分片无 ack：$fileKey#$idx")
+                    break
+                }
+            }
+            if (!ok) return false
+            pagesDone++
+            snapshot = snapshot.copy(donePages = pagesDone, totalPages = chunked.size)
+            delay(PAGE_GAP_MS)
+        }
+        return true
     }
 
     private suspend fun sendHeaderWithAck(sessionId: String, header: JSONObject): Boolean {
@@ -448,7 +662,6 @@ val cleanTitle = rawTitle.map { if (it in "\\/:*?\"<>|") '_' else it }.joinToStr
                 if (!done) { done = true; cont.resume(obj) }
             }
             WatchSync.selfSendRaw(msg.toString())
-            // 超时清理
             scope.launch {
                 delay(timeoutMs)
                 if (!done) {
@@ -459,41 +672,33 @@ val cleanTitle = rawTitle.map { if (it in "\\/:*?\"<>|") '_' else it }.joinToStr
             }
         }
 
-    private fun fetchBytes(url: String): ByteArray? {
-        return runCatching {
-            val c = URL(url).openConnection() as HttpURLConnection
-            c.connectTimeout = 10000; c.readTimeout = 30000
-            c.setRequestProperty("Accept-Encoding", "identity")
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 mangahost")
-            try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else null } finally { runCatching { c.disconnect() } }
-        }.getOrNull()
-    }
-
-    /** 上传前按目标宽度等比缩放并重编码 JPEG（85）；不需要或失败返回 null（用原字节）。 */
-    private fun shrinkToWidth(bytes: ByteArray, targetW: Int?): ByteArray? {
+    /** 上传前按目标宽度等比缩放并重编码 JPEG；不需要或失败返回 null（用原字节）。 */
+    private fun shrink(bytes: ByteArray, targetW: Int?, quality: Int): ByteArray? {
         if (targetW == null) return null
         return runCatching {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             val w = opts.outWidth
             val h = opts.outHeight
-            if (w <= 0 || h <= 0 || w <= targetW) return@runCatching null
-            val scale = targetW.toFloat() / w
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                ?: return@runCatching null
-            val scaled = Bitmap.createScaledBitmap(
-                bmp, targetW, (h * scale).toInt().coerceAtLeast(1), true,
-            )
+            if (w <= 0 || h <= 0) return@runCatching null
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
+            val scaled = if (w > targetW) {
+                val scale = targetW.toFloat() / w
+                Bitmap.createScaledBitmap(bmp, targetW, (h * scale).toInt().coerceAtLeast(1), true)
+            } else bmp
             val bos = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 85, bos)
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(10, 100), bos)
             if (scaled !== bmp) scaled.recycle()
             bmp.recycle()
             bos.toByteArray().takeIf { it.isNotEmpty() }
         }.getOrNull()
     }
 
-    // ── 断点 / 身份 ─────────────────────────────────────────────
+    /** 压缩参数标签（写进 header.revision，手表端按它区分版本）。 */
+    private fun revisionTag(width: Int?, quality: Int): String =
+        (width?.let { "w$it" } ?: "orig") + "_q$quality"
 
+    // ── 身份 ─────────────────────────────────────────────────────
     /** 书身份：手表端 `bookId` 只允许 `[\w-]{1,160}`。 */
     private fun bookIdOf(sourceKey: String, comicId: String): String {
         val raw = "mh_" + sourceKey + "_" + comicId
@@ -510,39 +715,6 @@ val cleanTitle = rawTitle.map { if (it in "\\/:*?\"<>|") '_' else it }.joinToStr
             .joinToString("") { "%02x".format(it) }
     }.getOrDefault(s.hashCode().toString())
 
-    /** 断点记录：一本书一个 stageId + 已完整发送的 fileKey 集合。 */
-    private data class Checkpoint(
-        val bookId: String,
-        val stageId: String,
-        val revision: String,
-        val done: List<String>,
-    ) {
-        companion object {
-            fun load(ctx: Context): Checkpoint? = runCatching {
-                val f = File(ctx.filesDir, CHECKPOINT_FILE)
-                if (!f.isFile || f.length() <= 0L) return@runCatching null
-                val o = JSONObject(f.readText())
-                val arr = o.optJSONArray("done") ?: JSONArray()
-                val done = ArrayList<String>(arr.length())
-                for (i in 0 until arr.length()) arr.optString(i, "").takeIf { it.isNotEmpty() }?.let { done.add(it) }
-                val bookId = o.optString("bookId", "")
-                val stageId = o.optString("stageId", "")
-                if (bookId.isEmpty() || stageId.isEmpty()) null
-                else Checkpoint(bookId, stageId, o.optString("revision", ""), done)
-            }.getOrNull()
-
-            fun save(ctx: Context, cp: Checkpoint) = runCatching {
-                val o = JSONObject().apply {
-                    put("bookId", cp.bookId)
-                    put("stageId", cp.stageId)
-                    put("revision", cp.revision)
-                    put("done", JSONArray(cp.done))
-                    put("savedAt", System.currentTimeMillis())
-                }
-                File(ctx.filesDir, CHECKPOINT_FILE).writeText(o.toString())
-            }
-        }
-    }
     /**
      * 本地下载元数据（DownloadStore 落盘的 meta.json）。
      * 用于纯本地上传时还原书名与章节标题。
