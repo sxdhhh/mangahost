@@ -54,6 +54,7 @@ fun UploadPage(
 ) {
     val ctx = LocalContext.current
     var uploadRes by remember { mutableStateOf(WatchUploader.resolution) }
+    var uploadPace by remember { mutableStateOf(WatchUploader.pace) }
     var hasCp by remember { mutableStateOf(WatchUploader.hasCheckpoint(ctx)) }
     val snap = WatchUploader.snapshot
     val logs = WatchUploader.logs
@@ -172,6 +173,21 @@ fun UploadPage(
                     )
                 }
             }
+            // 上传节流（手表写盘无背压，必须限速）
+            item {
+                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), colors = CardDefaults.defaultColors()) {
+                    OverlayDropdownPreference(
+                        items = WatchUploader.Pace.entries.map { it.label },
+                        selectedIndex = uploadPace.ordinal,
+                        title = "上传节流",
+                        summary = uploadPace.label + " · 页末再停 ${uploadPace.pageGapMs}ms",
+                        onSelectedIndexChange = { i2 ->
+                            uploadPace = WatchUploader.Pace.entries[i2]
+                            WatchUploader.pace = uploadPace
+                        },
+                    )
+                }
+            }
             // 线上上传（保留路径，默认关）
             item {
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), colors = CardDefaults.defaultColors()) {
@@ -253,7 +269,8 @@ fun UploadPage(
                         if (snap.windowed || snap.imageWidth > 0) {
                             MiuixText(
                                 text = (if (snap.windowed) "滑窗 window=${snap.window}" else "逐片停等") +
-                                    " · 压缩 ${if (snap.imageWidth > 0) "宽${snap.imageWidth}px" else "原图"}/q${snap.imageQuality}",
+                                    " · 压缩 ${if (snap.imageWidth > 0) "宽${snap.imageWidth}px" else "原图"}/q${snap.imageQuality}" +
+                                    (if (snap.paceLabel.isNotBlank()) " · ${snap.paceLabel}" else ""),
                                 fontSize = 11.sp, color = MiuixTheme.colorScheme.primary,
                             )
                         }

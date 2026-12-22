@@ -76,6 +76,22 @@ object WatchUploader {
 
     var resolution: Resolution by mutableStateOf(Resolution.FOLLOW_WATCH)
 
+    /**
+     * 上传节流档位。
+     *
+     * 手表端 `handleImportComicChunk` 收到分片**立刻回 ack，不等写盘**（`startImportWrite`
+     * 异步无背压），所以「ack 前进」不代表「写盘完成」。滑窗虽然限制了在途帧数，
+     * 但 ack 一前进就补新帧 → 实际仍是全速，手表写盘队列堆爆 → 重启。
+     * 这里按「每 N 片停一次 + 每页末尾再停一次」给它清队列的时间。
+     */
+    enum class Pace(val label: String, val burstChunks: Int, val gapMs: Long, val pageGapMs: Long) {
+        SAFE("安全（4片 / 停2s）", 4, 2000L, 800L),
+        BALANCED("均衡（4片 / 停0.8s）", 4, 800L, 300L),
+        FAST("快速（4片 / 停0.2s）", 4, 200L, 0L),
+    }
+
+    var pace: Pace by mutableStateOf(Pace.SAFE)
+
     private const val TAG = "Upload"
     /** 分片大小（base64 字符）。官方 32768；本端 WearableBridge 实测 46KB 帧超限，取 24576。 */
     private const val CHUNK_CHARS = 24576
@@ -114,6 +130,8 @@ object WatchUploader {
         /** 本次实际使用的压缩参数（宽 / 质量）。 */
         val imageWidth: Int = 0,
         val imageQuality: Int = 0,
+        /** 本次节流档位标签。 */
+        val paceLabel: String = "",
     )
 
     var snapshot: Snapshot by mutableStateOf(Snapshot())
@@ -439,10 +457,11 @@ object WatchUploader {
         snapshot = snapshot.copy(
             windowed = windowed, window = window,
             imageWidth = imgW ?: 0, imageQuality = imgQ,
+            paceLabel = pace.label,
         )
         addLog(
             "协议：${if (windowed) "滑窗 window=$window" else "逐片停等（手表未声明 importWindow）"}" +
-                " · 压缩 ${imgW?.let { "宽${it}px" } ?: "原图"}/q$imgQ",
+                " · 压缩 ${imgW?.let { "宽${it}px" } ?: "原图"}/q$imgQ · 节流 ${pace.label}",
         )
 
         // ① 预编码：读本地 → 压缩 → base64 → 切片（滑窗需要先知道总片数 wchunks）
@@ -539,8 +558,13 @@ object WatchUploader {
         var sentFrontier = 0
         var pagesDone = 0
 
+        var burstLeft = pace.burstChunks
+        var aborted = false
+        var abortReason = ""
+
         suspend fun pump() {
-            while (next < base + window && next < totalChunks) {
+            while (!aborted && next < base + window && next < totalChunks) {
+                if (!snapshot.running) return
                 val g = next
                 val (fileKey, ci, total) = order[g]
                 val msg = JSONObject().apply {
@@ -555,7 +579,23 @@ object WatchUploader {
                 }
                 next++
                 sentFrontier = maxOf(sentFrontier, next)
-                WatchSync.selfSendRaw(msg.toString())
+                // 等 transport 回执：不等的话 sendMessage 会瞬间堆一堆，手表侧直接压爆
+                val sent = sendRawAwait(msg.toString())
+                if (!sent) {
+                    aborted = true
+                    abortReason = "发送失败（第 $g/$totalChunks 片，手表可能已重启）"
+                    return
+                }
+                // 节流：每 N 片停一次（写盘背压，用户指定节奏）
+                burstLeft--
+                if (burstLeft <= 0) {
+                    burstLeft = pace.burstChunks
+                    if (next < totalChunks) delay(pace.gapMs)
+                }
+                // 一页的最后一篇发完再停一次，直接压低「页完成速率」
+                if (pace.pageGapMs > 0L && ci == total - 1 && next < totalChunks) {
+                    delay(pace.pageGapMs)
+                }
             }
         }
 
@@ -563,6 +603,10 @@ object WatchUploader {
             pump()
             while (base < totalChunks) {
                 if (!snapshot.running) return false
+                if (aborted) {
+                    addLog(abortReason.ifBlank { "发送中断" })
+                    return false
+                }
                 val ack = withTimeoutOrNull(WINDOW_ACK_TIMEOUT_MS) { ch.receive() }
                 if (ack == null) {
                     // ACK 超时：整窗重发（整窗全丢时没有重复 ACK 可依赖）
@@ -571,8 +615,16 @@ object WatchUploader {
                         addLog("滑窗 ACK 超时重发超限（base=$base/$totalChunks）")
                         return false
                     }
+                    if (aborted) {
+                        addLog(abortReason.ifBlank { "发送中断" })
+                        return false
+                    }
                     next = base
                     pump()
+                    if (aborted) {
+                        addLog(abortReason.ifBlank { "发送中断" })
+                        return false
+                    }
                     continue
                 }
                 if (ack > base) {
@@ -653,6 +705,25 @@ object WatchUploader {
         }
         return false
     }
+
+    /** 发一条消息并等 transport 回执（避免把 sendMessage 队列堆满）。 */
+    private suspend fun sendRawAwait(text: String, timeoutMs: Long = 6000L): Boolean =
+        suspendCancellableCoroutine { cont ->
+            var done = false
+            WatchSync.selfSendRaw(text) { ok, _ ->
+                if (!done) {
+                    done = true
+                    if (cont.isActive) cont.resume(ok)
+                }
+            }
+            scope.launch {
+                delay(timeoutMs)
+                if (!done) {
+                    done = true
+                    if (cont.isActive) cont.resume(false)
+                }
+            }
+        }
 
     /** 发消息 + 等指定 key 的回执（超时返回 null）。 */
     private suspend fun sendWait(key: String, msg: JSONObject, timeoutMs: Long): JSONObject? =
