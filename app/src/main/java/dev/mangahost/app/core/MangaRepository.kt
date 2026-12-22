@@ -31,6 +31,16 @@ data class ComicDetail(
     val totalChapters: Int,
     val views: String,
     val tags: List<String>,
+    // 2026-12-22：本地下载要保存完整内容，不再只留 7 个字段。
+    val author: String = "",
+    val description: String = "",
+    val status: String = "",
+    val rate: String = "",
+    val region: String = "",
+    val language: String = "",
+    val updateTime: String = "",
+    /** 原样保留源返回的 detail JSON（未知字段也不丢）。 */
+    val rawJson: String = "",
 )
 
 /** 章节图片列表。 */
@@ -97,6 +107,14 @@ object MangaRepository {
                     totalChapters = totalChapters,
                     views = obj.optString("views", ""),
                     tags = tags,
+                    author = obj.optString("author", ""),
+                    description = obj.optString("description", "").ifEmpty { obj.optString("desc", "") },
+                    status = obj.optString("status", ""),
+                    rate = obj.optString("rate", ""),
+                    region = obj.optString("region", ""),
+                    language = obj.optString("language", ""),
+                    updateTime = obj.optString("time", "").ifEmpty { obj.optString("update_time", "") },
+                    rawJson = obj.toString(),
                 )
             }.onFailure { AppLog.w(TAG, "详情失败（${src.key} · $comicId）：${it.message}") }
         }

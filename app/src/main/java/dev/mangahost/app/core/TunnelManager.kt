@@ -126,6 +126,10 @@ object TunnelManager {
                 for (k in listOf("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")) {
                     remove(k)
                 }
+                // 2026-12-22 日志：cloudflared 在 Android 上用 Go resolver 走 [::1]:53
+                // → read udp [::1]:53 connection refused（_v2-origintunneld SRV 解析失败）。
+                // 强制走 cgo（Android bionic 的 getaddrinfo → netd）即可解析成功。
+                put("GODEBUG", "netdns=cgo")
             }
             pb.redirectErrorStream(true)
             val p = pb.start()

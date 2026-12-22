@@ -1,17 +1,16 @@
 package dev.mangahost.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,30 +24,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.mangahost.app.core.AppLog
-import dev.mangahost.app.core.HostOrchestrator
-import dev.mangahost.app.core.MangaSource
-import dev.mangahost.app.core.MangaSourceLoader
+import dev.mangahost.app.core.DownloadStore
+import dev.mangahost.app.core.DownloadTask
 import dev.mangahost.app.core.WatchUploader
-import dev.mangahost.app.core.WearableBridge
 import dev.mangahost.app.core.WatchSync
+import dev.mangahost.app.core.WearableBridge
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import androidx.compose.material3.LinearWavyProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
-import top.yukonga.miuix.kmp.window.WindowDialog
 
 /**
- * 上传到手表（bandcomic `import_comic_*` 原版协议，不改 bandcomic）。
+ * 上传到手表（2026-12-22 重构：**纯本地**）。
  *
- * 连接状态 / 源（可切换）/ 将上传清单 /「先下发源配置再上传」Kyant 开关 /
- * 进度 / 开始-取消 / 上传日志。
+ * 手机已下载的漫画直接传，不需要任何源，因此界面与搜索/详情页不同：
+ *  - 没有「源」选择、没有「先下发源配置」；
+ *  - 只显示「连接状态」+「本地已下载漫画」+「上传分辨率」+「进度」+「日志」；
+ *  - 入口若指定了 comicIds 就只传这些，否则列出全部本地已下载漫画供勾选。
  */
 @Composable
 fun UploadPage(
@@ -56,23 +53,27 @@ fun UploadPage(
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    var sources by remember { mutableStateOf<List<MangaSource>>(emptyList()) }
-    var currentKey by remember { mutableStateOf("") }
-    var uploadSource by remember { mutableStateOf(true) }
-    var showPicker by remember { mutableStateOf(false) }
     var uploadRes by remember { mutableStateOf(WatchUploader.resolution) }
     var hasCp by remember { mutableStateOf(WatchUploader.hasCheckpoint(ctx)) }
     val snap = WatchUploader.snapshot
     val logs = WatchUploader.logs
-
+    // 本地已下载的漫画（有章节页的）
+    var localBooks by remember { mutableStateOf<List<DownloadTask>>(emptyList()) }
+    var picked by remember { mutableStateOf<Set<String>>(comicIds.toSet()) }
     LaunchedEffect(Unit) {
         WatchUploader.install()
-        val base = (HostOrchestrator.state as? HostOrchestrator.State.Ready)?.localUrl
-        val list = if (base != null) MangaSourceLoader.load(base) else null
-        sources = list ?: emptyList()
-        if (currentKey.isEmpty()) currentKey = sources.firstOrNull()?.key ?: ""
+        val all = DownloadStore.tasks().filter { t ->
+            val dir = DownloadStore.comicDir(ctx, t.sourceKey, t.comicId)
+            val ch = java.io.File(dir, "chapters")
+            ch.isDirectory && (ch.listFiles()?.any { it.isDirectory } == true)
+        }
+        localBooks = all
+        // 入口没指定 → 默认全选（用户可直接点开始）
+        if (comicIds.isEmpty()) picked = all.map { it.comicId }.toSet()
     }
-
+    val targets = remember(localBooks, picked) {
+        localBooks.filter { it.comicId in picked }
+    }
     AppScaffold(title = "上传到手表", onBack = onBack) { _ ->
         val topInset = LocalTopBarInset.current
         val bottomLimit = LocalScrollBottomLimit.current
@@ -97,36 +98,46 @@ fun UploadPage(
                     }
                 }
             }
-            // 源
+            // 本地已下载漫画（勾选）
             item {
+                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), colors = CardDefaults.defaultColors()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MiuixText("本地已下载漫画（${localBooks.size}）", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        if (localBooks.isEmpty()) {
+                            MiuixText(
+                                "还没有下载好的漫画。先去下载页下载，再回来上传。",
+                                fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        } else {
+                            MiuixText(
+                                "点一下选中/取消（已选 ${targets.size} 本）",
+                                fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                }
+            }
+            items(localBooks.size, key = { idx -> localBooks[idx].sourceKey + "/" + localBooks[idx].comicId }) { idx ->
+                val t = localBooks[idx]
+                val on = t.comicId in picked
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), colors = CardDefaults.defaultColors()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            MiuixText("源", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            MiuixText(t.name.ifBlank { t.comicId }, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             MiuixText(
-                                text = sources.firstOrNull { it.key == currentKey }?.name ?: currentKey.ifEmpty { "（无）" },
-                                fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                "${t.doneChapters}/${t.totalChapters} 章 · ${t.donePages}/${t.totalPages} 页",
+                                fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
                         }
                         TextButton(
-                            text = "切换源",
-                            onClick = { showPicker = true },
-                            enabled = sources.size > 1,
+                            text = if (on) "已选" else "选择",
+                            onClick = {
+                                picked = if (on) picked - t.comicId else picked + t.comicId
+                            },
                         )
-                    }
-                }
-            }
-            // 将上传清单
-            item {
-                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), colors = CardDefaults.defaultColors()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        MiuixText("将上传 ${comicIds.size} 本", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        comicIds.forEach { id ->
-                            MiuixText("· $id", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        }
                     }
                 }
             }
@@ -168,15 +179,6 @@ fun UploadPage(
                     }
                 }
             }
-            // 先下发源配置
-            item {
-                LiquidSwitchRow(
-                    title = "先下发源配置再上传",
-                    checked = uploadSource,
-                    onCheckedChange = { uploadSource = it },
-                    summary = "调用 WatchSync.sendSelectedSources() 把当前源发给手表",
-                )
-            }
             // 进度
             item {
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), colors = CardDefaults.defaultColors()) {
@@ -213,16 +215,15 @@ fun UploadPage(
                 ) {
                     Button(
                         onClick = {
-                            val src = sources.firstOrNull { it.key == currentKey }
-                            if (src != null && !snap.running) {
-                                WatchUploader.start(ctx, src, comicIds, uploadSource)
+                            if (!snap.running && targets.isNotEmpty()) {
+                                WatchUploader.start(ctx, targets.map { it.comicId }, uploadSource = false)
                                 hasCp = WatchUploader.hasCheckpoint(ctx)
                             }
                         },
                         modifier = Modifier.weight(1f).height(48.dp),
-                        enabled = !snap.running && sources.isNotEmpty(),
+                        enabled = !snap.running && targets.isNotEmpty(),
                         colors = ButtonDefaults.buttonColorsPrimary(),
-                    ) { MiuixText("开始上传", fontSize = 14.sp) }
+                    ) { MiuixText("开始上传（${targets.size} 本）", fontSize = 14.sp) }
                     if (snap.running) {
                         Button(
                             onClick = { WatchUploader.cancel() },
@@ -247,22 +248,6 @@ fun UploadPage(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
-            }
-        }
-    }
-
-    AppDialog(
-        visible = showPicker,
-        title = "选择源",
-        onDismissRequest = { showPicker = false },
-    ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            sources.forEach { s ->
-                Button(
-                    onClick = { currentKey = s.key; showPicker = false },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = if (s.key == currentKey) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors(),
-                ) { MiuixText(s.name, fontSize = 14.sp) }
             }
         }
     }

@@ -43,11 +43,13 @@ object DeployedSources {
         if (cur.contains(url)) return true
         cur.add(url)
         save(cur.take(MAX))
+        invalidate()
         return true
     }
 
     fun remove(url: String) {
         save(list().filter { it != url })
+        invalidate()
     }
 
     private fun save(list: List<String>) {
@@ -70,9 +72,22 @@ object DeployedSources {
         }.getOrNull()
     }
 
+    /**
+     * 2026-12-22：加内存缓存，避免 /config 被轮询时每次都重新拉部署源（日志刷屏）。
+     * 缓存 TTL 60s；上次全部失败后 30s 内不再重试（避免 8s 超时 × N 个 URL 卡 UI）。
+     */
+    private var cache: List<MangaSource>? = null
+    private var cacheAt = 0L
+    private var cacheUrls: List<String> = emptyList()
+    private const val CACHE_TTL_MS = 60_000L
+
     suspend fun load(): List<MangaSource> = withContext(Dispatchers.IO) {
-        val out = ArrayList<MangaSource>()
         val urls = list()
+        val now = System.currentTimeMillis()
+        if (cache != null && cacheUrls == urls && now - cacheAt < CACHE_TTL_MS) {
+            return@withContext cache!!
+        }
+        val out = ArrayList<MangaSource>()
         for (url in urls) {
             val got = runCatching { fetchConfig(url) }.getOrNull() ?: continue
             val tag = urlTag(url)
@@ -80,10 +95,19 @@ object DeployedSources {
                 out.add(src.copy(key = "d${tag}_${src.key}"))
             }
         }
-        if (out.isEmpty()) AppLog.w(TAG, "已部署源暂不可用（全部读取失败）")
-        else AppLog.i(TAG, "已部署源就绪：${out.size} 个")
+        if (out.isEmpty() && urls.isNotEmpty()) {
+            AppLog.w(TAG, "已部署源暂不可用（全部读取失败）")
+        } else if (out.isNotEmpty()) {
+            AppLog.i(TAG, "已部署源就绪：${out.size} 个")
+        }
+        cache = out
+        cacheAt = now
+        cacheUrls = urls
         out
     }
+
+    /** 添加/删除后清缓存。 */
+    private fun invalidate() { cache = null }
 
     private fun urlTag(url: String): String = runCatching {
         java.security.MessageDigest.getInstance("SHA-1")

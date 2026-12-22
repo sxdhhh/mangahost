@@ -74,6 +74,14 @@ object WatchUploader {
 
     /** 每页发完后的节流间隔：给手表端异步写盘（base64 解码 + 文件写入）留出时间。 */
     private const val PAGE_GAP_MS = 120L
+    /**
+     * 分片突发上限与停顿（2026-12-22 用户要求）：
+     * 手表端 `handleImportComicChunk` 收到分片立刻回 ack，但 `startImportWrite` 是
+     * 异步无背压（`inflightWrites` 只增不减），全速发片会堆积整页 base64 + 解码 +
+     * 写盘队列 → 内存峰值触发重启。每发 4 片停 2s，让手表把写盘队列清掉。
+     */
+    private const val CHUNK_BURST = 4
+    private const val CHUNK_BURST_GAP_MS = 2000L
 
     /** 手表端 `importChapterProtocol` 常量（bandcomic `comicImport.js`）。 */
     private const val CHAPTER_IMPORT_PROTOCOL = 1
@@ -150,21 +158,26 @@ object WatchUploader {
     }.getOrDefault(false)
 
     /**
-     * 开始上传。
-     * @param uploadSource 是否先下发源配置（WatchSync.sendSelectedSources）
+     * 开始上传（纯本地，2026-12-22 用户要求）。
+     *
+     * 手机已下载的漫画直接传，**不需要任何源**：名称/封面/章节/页数全部从
+     * [DownloadStore] 的本地文件（meta.json + chapters/<n>/xxx.jpg）读，不再
+     * 调 `MangaRepository.detail/chapterImages`，也不依赖 HostOrchestrator。
+     *
+     * @param uploadSource 是否先下发源配置（WatchSync.sendSelectedSources，可选）
      */
     fun start(
         ctx: Context,
-        src: MangaSource,
         comicIds: List<String>,
-        uploadSource: Boolean,
+        uploadSource: Boolean = false,
+        sourceKeyHint: String? = null,
     ) {
         if (snapshot.running) return
         install()
         job = scope.launch {
             snapshot = Snapshot(running = true, totalBooks = comicIds.size)
             logs = emptyList()
-            addLog("开始上传 ${comicIds.size} 本（源 ${src.name}）")
+            addLog("开始上传 ${comicIds.size} 本（本地已下载）")
             if (uploadSource) {
                 addLog("先下发源配置到手表…")
                 runCatching { WatchSync.sendSelectedSources() }
@@ -172,7 +185,7 @@ object WatchUploader {
             var doneBooks = 0
             for (cid in comicIds) {
                 if (!snapshot.running) break
-                val ok = runCatching { uploadOne(ctx, src, cid) }.getOrElse { t ->
+                val ok = runCatching { uploadLocal(ctx, cid, sourceKeyHint) }.getOrElse { t ->
                     addLog("异常：${t.message}")
                     false
                 }
@@ -189,95 +202,111 @@ object WatchUploader {
         AppLog.i(TAG, msg, AppLog.Category.POST)
     }
 
-    private suspend fun uploadOne(ctx: Context, src: MangaSource, comicId: String): Boolean {
-        val d = MangaRepository.detail(src, comicId).getOrNull()
-        if (d == null) { addLog("详情失败：$comicId"); return false }
-        val detail = d
-        snapshot = snapshot.copy(title = detail.name)
-        val totalChapters = detail.totalChapters.coerceAtLeast(1)
+    /**
+     * 纯本地上传（不依赖源）：从 [DownloadStore] 读本地已下载的漫画。
+     *
+     * 目录约定（见 DownloadStore）：filesDir/comics/<sourceKey>/<comicId>/
+     *   meta.json、cover.jpg、chapters/<n>/001.jpg…
+     */
+    private suspend fun uploadLocal(ctx: Context, comicId: String, sourceKeyHint: String?): Boolean {
+        val task = DownloadStore.tasks().firstOrNull {
+            it.comicId == comicId && (sourceKeyHint == null || it.sourceKey == sourceKeyHint)
+        }
+        val sourceKey = task?.sourceKey ?: sourceKeyHint
+        if (sourceKey == null) {
+            addLog("找不到本地下载记录：$comicId")
+            return false
+        }
+        val dir = DownloadStore.comicDir(ctx, sourceKey, comicId)
+        if (!dir.isDirectory) { addLog("本地目录不存在：$comicId"); return false }
+        val meta = LocalMeta.load(dir)
+        val name = meta?.name?.ifBlank { null } ?: task?.name?.ifBlank { null } ?: comicId
+        snapshot = snapshot.copy(title = name)
+        // 本地章节：chapters/<n>/ 目录（数字目录名）
+        val chapterNums = dir.listFiles()
+            ?.filter { it.isDirectory && it.name.toIntOrNull() != null }
+            ?.map { it.name.toInt() }
+            ?.sorted()
+            ?: emptyList()
+        val chapDirs = File(dir, "chapters").listFiles()
+            ?.filter { it.isDirectory && it.name.toIntOrNull() != null }
+            ?.map { it.name.toInt() }
+            ?.sorted()
+            ?: chapterNums
+        if (chapDirs.isEmpty()) { addLog("本地没有可上传的章节：$name"); return false }
         val sessionId = "mh_" + System.currentTimeMillis() + "_" + (0..9999).random()
-        val isMulti = totalChapters > 1
-        return if (isMulti) uploadMulti(ctx, src, detail, sessionId) else uploadSingle(ctx, src, detail, sessionId)
+        val isMulti = chapDirs.size > 1
+        val titleMap = meta?.chapterTitles ?: emptyMap()
+        return if (isMulti) uploadLocalMulti(ctx, sourceKey, comicId, name, chapDirs, titleMap, sessionId)
+        else uploadLocalSingle(ctx, sourceKey, comicId, name, chapDirs.first(), titleMap, sessionId)
     }
-
-    // ── single（单本：mode=single，files=["1","2",...] ）──
-    private suspend fun uploadSingle(ctx: Context, src: MangaSource, detail: ComicDetail, sessionId: String): Boolean {
-        val images = MangaRepository.chapterImages(src, detail.comicId, 1).getOrNull()
-        if (images == null) { addLog("章节图列表失败：${detail.name}"); return false }
-        val files = images.urls.indices.map { (it + 1).toString() }
+    private fun localPages(ctx: Context, sourceKey: String, comicId: String, chapter: Int): List<File> {
+        val dir = DownloadStore.chapterDir(ctx, sourceKey, comicId, chapter)
+        if (!dir.isDirectory) return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isFile && it.length() > 0L && it.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp") }
+            ?.sortedBy { it.name }
+            ?: emptyList()
+    }
+    /** 单章：mode=single，files=["1","2",…] */
+    private suspend fun uploadLocalSingle(
+        ctx: Context, sourceKey: String, comicId: String, name: String, chapter: Int,
+        titleMap: Map<Int, String>, sessionId: String,
+    ): Boolean {
+        val pages = localPages(ctx, sourceKey, comicId, chapter)
+        if (pages.isEmpty()) { addLog("本地没有页：$name 第${chapter}章"); return false }
+        val files = pages.indices.map { (it + 1).toString() }
         val header = JSONObject().apply {
             put("type", "import_comic_header")
             put("sessionId", sessionId)
-            put("name", detail.name)
+            put("name", name)
             put("mode", "single")
             put("files", JSONArray(files))
         }
-        return doUpload(ctx, src, detail, images, sessionId, header, files, isMulti = false)
+        val all = pages.mapIndexed { i, f -> (i + 1).toString() to f }
+        return doUploadFiles(ctx, sourceKey, comicId, name, all, sessionId, header)
     }
-
-    // ── multi（多章：chapters[].name = "<num>　<名>"）──
-    private suspend fun uploadMulti(ctx: Context, src: MangaSource, detail: ComicDetail, sessionId: String): Boolean {
-        val chapters = ArrayList<Pair<Int, ChapterImages>>()
-        for (ch in 1..detail.totalChapters) {
-            val ci = MangaRepository.chapterImages(src, detail.comicId, ch).getOrNull()
-            if (ci == null) { addLog("章节 $ch 列表失败"); continue }
-            chapters.add(ch to ci)
-        }
-        if (chapters.isEmpty()) { addLog("没有任何可上传章节：${detail.name}"); return false }
+    /** 多章：mode=multi，chapters[].name = "<num>　<清洗后的标题>" */
+    private suspend fun uploadLocalMulti(
+        ctx: Context, sourceKey: String, comicId: String, name: String, chapters: List<Int>,
+        titleMap: Map<Int, String>, sessionId: String,
+    ): Boolean {
         val chJson = JSONArray()
-        val allFiles = ArrayList<Pair<String, String>>()  // (fileKey, url)
-        val allSources = ArrayList<Triple<Int, Int, String>>()  // (chapter, pageIndex, url)
-        for ((num, ci) in chapters) {
-            val chapName = num.toString() + "　" + (ci.title.ifBlank { "第${num}章" })
-            val files = ci.urls.indices.map { (it + 1).toString() }
+        val allFiles = ArrayList<Pair<String, File>>()
+        for (num in chapters) {
+            val pages = localPages(ctx, sourceKey, comicId, num)
+            if (pages.isEmpty()) { addLog("章节 $num 本地为空，跳过"); continue }
+            val rawTitle = (titleMap[num] ?: "").trim().ifBlank { "第${num}章" }
+            // 手表端 legacyComicImportPlan 严格校验：
+            //   c.name === c.chapterNum + "　" + sanitizeFolderName(c.title.trim() || "第N章")
+            // 未清洗的标题含 \ / : * ? " < > | 会报「章节目录或页文件清单无效」→ 索引更新失败
+val cleanTitle = rawTitle.map { if (it in "\\/:*?\"<>|") '_' else it }.joinToString("")
+            val chapName = num.toString() + "　" + cleanTitle
+            val files = pages.indices.map { (it + 1).toString() }
             chJson.put(JSONObject().apply {
                 put("chapterNum", num)
-                put("title", ci.title)
+                put("title", cleanTitle)
                 put("name", chapName)
-                put("pageCount", ci.urls.size)
+                put("pageCount", pages.size)
                 put("files", JSONArray(files))
             })
-            ci.urls.forEachIndexed { i, u ->
-                allFiles.add((chapName + "/" + (i + 1)) to u)
-                allSources.add(Triple(num, i, u))
-            }
+            pages.forEachIndexed { i, f -> allFiles.add((chapName + "/" + (i + 1)) to f) }
         }
+        if (allFiles.isEmpty()) { addLog("没有任何可上传章节：$name"); return false }
         val header = JSONObject().apply {
             put("type", "import_comic_header")
             put("sessionId", sessionId)
-            put("name", detail.name)
+            put("name", name)
             put("mode", "multi")
             put("chapters", chJson)
         }
-        return doUploadFiles(ctx, src, detail, allFiles, sessionId, header) { idx, _ ->
-            val (ch, page, _) = allSources[idx]
-            DownloadStore.localPage(ctx, src.key, detail.comicId, ch, page)
-        }
+        return doUploadFiles(ctx, sourceKey, comicId, name, allFiles, sessionId, header)
     }
-
-    private suspend fun doUpload(
-        ctx: Context, src: MangaSource, detail: ComicDetail, images: ChapterImages, sessionId: String,
-        header: JSONObject, files: List<String>, isMulti: Boolean,
-    ): Boolean {
-        val all = images.urls.mapIndexed { i, u -> files[i] to u }
-        return doUploadFiles(ctx, src, detail, all, sessionId, header) { idx, _ ->
-            if (idx < all.size) DownloadStore.localPage(ctx, src.key, detail.comicId, 1, idx) else null
-        }
-    }
-
-    /**
-     * 发 header → 等 ack → 逐页逐片停等（带写盘背压）→ done → 等 result。
-     *
-     * 断点续传：若存在同 `bookId` 的断点（stageId 相同），本次 header 带同一 `stageId`，
-     * 手表端 `beginComicImport` 会复用该 stage 目录；已完成的页直接跳过，只补缺的。
-     */
     private suspend fun doUploadFiles(
-        ctx: Context, src: MangaSource, detail: ComicDetail,
-        allFiles: List<Pair<String, String>>, sessionId: String, header: JSONObject,
-        localPageAt: ((Int, Int) -> File?)? = null,
+        ctx: Context, sourceKey: String, comicId: String, name: String,
+        allFiles: List<Pair<String, File>>, sessionId: String, header: JSONObject,
     ): Boolean {
-        val name = detail.name
-        val bookId = bookIdOf(src.key, detail.comicId)
+        val bookId = bookIdOf(sourceKey, comicId)
         val total = allFiles.size
 
         // ── 断点：读已有 checkpoint，同 bookId + 同分辨率才复用 ──
@@ -299,31 +328,28 @@ object WatchUploader {
 
         // ① header + ack
         if (!sendHeaderWithAck(sessionId, header)) {
-            addLog("header 无 ack（${detail.name}）")
+            addLog("header 无 ack（$name）")
             return false
         }
 
         // ② 分片（逐页，页间节流给手表写盘）
         var donePages = doneSet.size
         var localHits = 0
-        var remoteHits = 0
         var skipped = 0
         snapshot = snapshot.copy(donePages = donePages, totalPages = total)
 
         for ((index, item) in allFiles.withIndex()) {
             if (!snapshot.running) return false
-            val (fileKey, url) = item
+            val (fileKey, localFile) = item
             // 断点：该页已完整发过（上次会话已 ack）→ 跳过，不重传
             if (fileKey in doneSet) { skipped++; continue }
 
-            // 本地已下载优先：直接读本地文件（不再走云端重新拉取）
-            val localFile = localPageAt?.invoke(index, allFiles.size)
-            var bytes = localFile?.takeIf { it.isFile && it.length() > 0L }?.let { f ->
+            // 纯本地：只读已下载文件，不访问网络/源
+            var bytes = localFile.takeIf { it.isFile && it.length() > 0L }?.let { f ->
                 runCatching { f.readBytes() }.getOrNull()
             }
-            if (bytes != null) localHits++ else remoteHits++
-            if (bytes == null) bytes = fetchBytes(url)
-            if (bytes == null) { addLog("下载失败：$fileKey"); continue }
+            if (bytes == null) { addLog("本地文件读取失败：$fileKey"); continue }
+            localHits++
 
             // 上传前按选择的分辨率缩放并重编码（降低手表端解析峰值）
             val shrunk = shrinkToWidth(bytes, resolution.widthPx)
@@ -347,6 +373,10 @@ object WatchUploader {
                     addLog("分片无 ack：$fileKey#$idx")
                     break
                 }
+                // 每 4 片停 2s：手表端写盘无背压，给队列清空的时间（用户要求）
+                if ((idx + 1) % CHUNK_BURST == 0 && idx + 1 < totalChunks) {
+                    delay(CHUNK_BURST_GAP_MS)
+                }
             }
             if (ok) {
                 donePages++
@@ -362,7 +392,7 @@ object WatchUploader {
                 break
             }
         }
-        addLog("图片来源：本地 $localHits 页 / 云端 $remoteHits 页 · 分辨率 ${resolution.label}")
+        addLog("来源：本地 $localHits 页 · 分辨率 ${resolution.label}")
         if (skipped > 0) addLog("续传跳过已传 $skipped 页")
 
         // ③ done + result
@@ -511,6 +541,43 @@ object WatchUploader {
                 }
                 File(ctx.filesDir, CHECKPOINT_FILE).writeText(o.toString())
             }
+        }
+    }
+    /**
+     * 本地下载元数据（DownloadStore 落盘的 meta.json）。
+     * 用于纯本地上传时还原书名与章节标题。
+     */
+    internal data class LocalMeta(
+        val name: String,
+        val chapterTitles: Map<Int, String>,
+        val tags: List<String> = emptyList(),
+    ) {
+        companion object {
+            fun load(dir: File): LocalMeta? = runCatching {
+                val f = File(dir, "meta.json")
+                if (!f.isFile || f.length() <= 0L) return@runCatching null
+                val o = JSONObject(f.readText())
+                val titles = HashMap<Int, String>()
+                o.optJSONObject("chapterTitles")?.let { t ->
+                    val k = t.keys()
+                    while (k.hasNext()) {
+                        val key = k.next()
+                        key.toIntOrNull()?.let { titles[it] = t.optString(key, "") }
+                    }
+                }
+                val tags = ArrayList<String>()
+                o.optJSONArray("tags")?.let { a ->
+                    for (i in 0 until a.length()) {
+                        val v = a.optString(i, "").trim()
+                        if (v.isNotEmpty()) tags.add(v)
+                    }
+                }
+                LocalMeta(
+                    name = o.optString("name", ""),
+                    chapterTitles = titles,
+                    tags = tags,
+                )
+            }.getOrNull()
         }
     }
 }

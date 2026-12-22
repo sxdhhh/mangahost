@@ -168,6 +168,7 @@ object MangaDownloader {
         val progressLock = Mutex()
         // ── 阶段一：先拿齐所有章节的图片列表 → 汇总总页数（进度条以页为单位，开场即有分母）
         val pageLists = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
+        val chapterTitles = java.util.concurrent.ConcurrentHashMap<Int, String>()
         coroutineScope {
             chapters.map { ch ->
                 async {
@@ -179,12 +180,15 @@ object MangaDownloader {
                             AppLog.w(TAG, "章节列表失败：${task.name} 第 $ch 话")
                         } else {
                             pageLists[ch] = images.urls
+                            if (images.title.isNotBlank()) chapterTitles[ch] = images.title.trim()
                         }
                     }
                 }
             }.awaitAll()
         }
         if (isCancelled(task)) return
+        // 元数据落盘：完整保存（标签/作者/简介/评分/章节标题…），供本地阅读与上传手表用
+        runCatching { saveMeta(app, task, detail, chapterTitles) }
         totalPages = pageLists.values.sumOf { it.size }
         // 续传：以磁盘实际已存在的页数为起点（不闪 0，也不重复计数）
         donePages = pageLists.entries.sumOf { (ch, urls) ->
@@ -236,6 +240,38 @@ object MangaDownloader {
         updateState(task, finalState, doneChapters = doneChapters, totalChapters = all.size, totalPages = totalPages, donePages = donePages)
         speedKbpsRef.set(0)
         AppLog.i(TAG, "下载结束：${task.name} → ${finalState.label}")
+    }
+
+    /** 把完整漫画元数据写到 <comicDir>/meta.json（供本地阅读 / 上传手表还原）。 */
+    private fun saveMeta(app: Context, task: DownloadTask, detail: ComicDetail, chapterTitles: Map<Int, String>) {
+        val dir = DownloadStore.comicDir(app, task.sourceKey, task.comicId)
+        dir.mkdirs()
+        val o = org.json.JSONObject()
+        // 先铺源返回的原始 detail（未知字段也不丢），再用已知字段覆盖
+        runCatching { org.json.JSONObject(detail.rawJson) }.getOrNull()?.let { raw ->
+            raw.keys().forEach { k -> o.put(k, raw.opt(k)) }
+        }
+        o.put("comicId", detail.comicId)
+        o.put("sourceKey", task.sourceKey)
+        o.put("name", detail.name)
+        o.put("cover", detail.coverUrl)
+        o.put("coverUrl", detail.coverUrl)
+        o.put("page_count", detail.pageCount)
+        o.put("total_chapters", detail.totalChapters)
+        o.put("views", detail.views)
+        o.put("author", detail.author)
+        o.put("description", detail.description)
+        o.put("status", detail.status)
+        o.put("rate", detail.rate)
+        o.put("region", detail.region)
+        o.put("language", detail.language)
+        o.put("time", detail.updateTime)
+        o.put("tags", org.json.JSONArray(detail.tags))
+        val titles = org.json.JSONObject()
+        chapterTitles.forEach { (k, v) -> titles.put(k.toString(), v) }
+        o.put("chapterTitles", titles)
+        o.put("savedAt", System.currentTimeMillis())
+        File(dir, "meta.json").writeText(o.toString())
     }
 
     private suspend fun downloadCover(app: Context, task: DownloadTask, url: String) {

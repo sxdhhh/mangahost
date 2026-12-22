@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import dev.mangahost.app.core.AppSettings
 import top.yukonga.miuix.kmp.nav.transition.NavMotion
+import top.yukonga.miuix.kmp.nav.transition.NavRole
 import top.yukonga.miuix.kmp.nav.transition.NavSettleSpec
 import top.yukonga.miuix.kmp.nav.transition.NavTransition
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
@@ -84,11 +85,10 @@ object AppTransitions {
     val DetailOpen: NavTransition = navGraphicsTransition(
         motion = DetailMotion,
         scrim = { scope ->
+            // Hyper-PiliPlus: scrim = 0.16 * expansion（压暗在被盖住的下层）
             val d = scope.relativeDepth
-            val p = if (d > 0f) 1f - d.coerceIn(0f, 1f) else (1f + d).coerceIn(0f, 1f)
-            val returning = d > 0f
-            val expansion = if (returning) DetailReturnEasing.transform(1f - p) else ContainerCurve.transform(p)
-            0.16f * expansion
+            val covered = if (d > 0f) (1f - d).coerceIn(0f, 1f) else 0f
+            0.16f * covered
         },
     ) { scope ->
         val d = scope.relativeDepth
@@ -96,41 +96,48 @@ object AppTransitions {
         val h = scope.layoutSize.height.toFloat()
         val card = CardAnchor.rect
         val hasCard = card != null && w > 0f && h > 0f && card.width > 0f && card.height > 0f
-        if (d > 0f) {
-            // 下层页面：轻微缩放到 0.94（保持原样，不抢戏）
-            val c = d.coerceIn(0f, 1f)
-            val e = 1f - (1f - c) * (1f - c)
-            scaleX = 1f - 0.06f * e
-            scaleY = 1f - 0.06f * e
-            alpha = 1f - 0.06f * e
+        // 下层（被盖住）：轻微缩放到 0.94
+        if (scope.role == NavRole.Covered) {
+            val c = (1f - d).coerceIn(0f, 1f)
+            scaleX = 1f - 0.06f * c
+            scaleY = 1f - 0.06f * c
             return@navGraphicsTransition
         }
-        // d ≤ 0：本页（新页）从卡片位置展开 / 返回时收缩回卡片
-        val p = (1f + d).coerceIn(0f, 1f)   // 0 = 卡片位置，1 = 整屏
-        val returning = (scope.gesture?.progress ?: 0f) > 0f && p < 1f
-        val expansion = if (returning) DetailReturnEasing.transform(p) else ContainerCurve.transform(p)
-        val contraction = 1f - expansion
-        if (hasCard) {
-            scaleX = lerp(card!!.width / w, 1f, expansion)
-            scaleY = lerp(card.height / h, 1f, expansion)
-            transformOrigin = TransformOrigin(card.center.x / w, card.center.y / h)
-            // 圆角：进入 12 → 72；返回 72 → 12
-            val rEnter = lerp(12f, 72f, expansion)
-            val rReturn = 12f * expansion + 72f * (1f - expansion)
-            val radius = with(scope.density) {
-                (if (returning) rReturn else rEnter).dp.toPx()
+        // p：本页可见程度（0 = 完全在卡片位置，1 = 整屏）
+        val p = (1f + d).coerceIn(0f, 1f)
+        val entering = scope.role == NavRole.Incoming
+        if (entering) {
+            // 进入：容器曲线 Interval(0, 0.82, easeInOutCubicEmphasized)
+            // 关键：页面第一帧就绘制（alpha = 1），不做整页淡入；只做缩放 + 圆角展开
+            val e = ContainerCurve.transform(p)
+            if (hasCard) {
+                scaleX = lerp(card!!.width / w, 1f, e)
+                scaleY = lerp(card.height / h, 1f, e)
+                transformOrigin = TransformOrigin(card.center.x / w, card.center.y / h)
+                val radius = with(scope.density) { lerp(12f, 72f, e).dp.toPx() }
+                shape = RoundedCornerShape(radius)
+                clip = true
+            } else {
+                scaleX = 0.94f + 0.06f * e
+                scaleY = 0.94f + 0.06f * e
             }
-            shape = RoundedCornerShape(radius)
-            clip = true
+            alpha = 1f
         } else {
-            scaleX = 0.94f + 0.06f * expansion
-            scaleY = 0.94f + 0.06f * expansion
-        }
-        // 进入：内容按 revealCurve 提前显现（18%~58% 区间）；返回：按 1 - easeOutCubic(contraction) 淡出
-        alpha = if (returning) {
-            (1f - DetailOutEasing.transform(contraction)).coerceIn(0f, 1f)
-        } else {
-            RevealCurve.transform(p).coerceIn(0f, 1f)
+            // 返回：收缩用 easeInOutCubic；内容按 1 - easeOutCubic(contraction) 淡出；
+            // 圆角 72 → 12；缩回卡片位置
+            val contraction = DetailReturnEasing.transform((1f - p).coerceIn(0f, 1f))
+            if (hasCard) {
+                scaleX = lerp(1f, card!!.width / w, contraction)
+                scaleY = lerp(1f, card.height / h, contraction)
+                transformOrigin = TransformOrigin(card.center.x / w, card.center.y / h)
+                val radius = with(scope.density) { lerp(72f, 12f, contraction).dp.toPx() }
+                shape = RoundedCornerShape(radius)
+                clip = true
+            } else {
+                scaleX = 1f - 0.06f * contraction
+                scaleY = 1f - 0.06f * contraction
+            }
+            alpha = (1f - DetailOutEasing.transform(contraction)).coerceIn(0f, 1f)
         }
     }
 

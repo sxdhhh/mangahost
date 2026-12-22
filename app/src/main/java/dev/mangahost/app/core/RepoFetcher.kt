@@ -29,6 +29,9 @@ object RepoFetcher {
     private const val TAG = "RepoFetcher"
     private const val ORG = "bandcomic"
 
+    /** 查 sha 失败的 repo 冷却（key=repoId|o|m → 失败时刻），5 分钟内不再重试。 */
+    private val shaFailAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     /** 直连 codeload。 */
     private fun directUrl(repoId: String, branch: String): String =
         "https://codeload.github.com/$ORG/$repoId/zip/refs/heads/$branch"
@@ -174,6 +177,11 @@ object RepoFetcher {
                 add("https://api.github.com/repos")
             }
         }
+        // 2026-12-22：一次查不到就记住该 repo 失败 5 分钟，避免启动/轮询时反复打
+        // api.github.com（匿名 403）+ 镜像 404，日志刷屏且拖慢启动。
+        val now = System.currentTimeMillis()
+        val failKey = repoId + "|" + (if (mirror) "m" else "o")
+        if (now - (shaFailAt[failKey] ?: 0L) < 5 * 60_000L) return null
         for (b in branches) {
             for (base in apiBases) {
                 val url = "$base/$ORG/$repoId/commits/$b"
@@ -183,9 +191,13 @@ object RepoFetcher {
                 }.onFailure {
                     AppLog.w(TAG, "查上游 sha 失败（$url）：${it.message}")
                 }.getOrNull()
-                if (!sha.isNullOrEmpty()) return sha
+                if (!sha.isNullOrEmpty()) {
+                    shaFailAt.remove(failKey)
+                    return sha
+                }
             }
         }
+        shaFailAt[failKey] = now
         return null
     }
 
