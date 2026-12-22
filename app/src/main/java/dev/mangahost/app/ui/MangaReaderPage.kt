@@ -85,7 +85,16 @@ fun MangaReaderPage(
         if (r.isFailure) r = MangaRepository.chapterImages(src, comicId, chapter)
         r.fold(
             onSuccess = { ci -> urls = ci.urls; error = null },
-            onFailure = { error = it.message ?: "拉取章节图失败" },
+            onFailure = { e ->
+                // 拉不到章节 URL（断网 / 源挂了）→ 用本地已下载的页兜底
+                val localCount = DownloadStore.localPageCount(ctx, sourceKey, comicId, chapter)
+                if (localCount > 0) {
+                    urls = List(localCount) { "" }
+                    error = null
+                } else {
+                    error = e.message ?: "拉取章节图失败"
+                }
+            },
         )
     }
 
@@ -132,7 +141,7 @@ fun MangaReaderPage(
                     ) {
                         items(count = urls.size, key = { idx -> "$chapter-$idx" }) { idx ->
                             val local = DownloadStore.localPage(ctx, sourceKey, comicId, chapter, idx)
-                            val model: Any = local ?: urls[idx]
+                            val model: Any = local ?: urls.getOrElse(idx) { "" }
                             val ratio = ratios[idx] ?: 1.45f
                             ReaderPageImage(
                                 index = idx,
@@ -158,8 +167,10 @@ fun MangaReaderPage(
                             for (i in min..max) {
                                 if (i in visible) continue
                                 if (DownloadStore.localPage(ctx, sourceKey, comicId, chapter, i) != null) continue
+                                val u = urls.getOrNull(i) ?: continue
+                                if (u.isBlank()) continue
                                 val req = ImageRequest.Builder(ctx)
-                                    .data(urls[i])
+                                    .data(u)
                                     .memoryCachePolicy(CachePolicy.DISABLED)
                                     .build()
                                 loader.enqueue(req)

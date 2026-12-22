@@ -342,7 +342,15 @@ fun MangaDetailPage(
                                                 chapterTitles = chapterTitles + (ch to ci.title)
                                                 onRead(ch, ci.title)
                                             }
+                                            r.onFailure {
+                                                // 源不可用但本地已有页 → 仍可进入阅读页看已下载部分
+                                                if (DownloadStore.localPageCount(ctx, sourceKey, comicId, ch) > 0) {
+                                                    onRead(ch, "第 $ch 话")
+                                                }
+                                            }
                                         }
+                                    } else if (DownloadStore.localPageCount(ctx, sourceKey, comicId, ch) > 0) {
+                                        onRead(ch, "第 $ch 话")
                                     }
                                 }
                             },

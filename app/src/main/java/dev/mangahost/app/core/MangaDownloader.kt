@@ -186,6 +186,17 @@ object MangaDownloader {
         }
         if (isCancelled(task)) return
         totalPages = pageLists.values.sumOf { it.size }
+        // 续传：以磁盘实际已存在的页数为起点（不闪 0，也不重复计数）
+        donePages = pageLists.entries.sumOf { (ch, urls) ->
+            var c = 0
+            for (i in urls.indices) {
+                if (DownloadStore.localPage(app, task.sourceKey, task.comicId, ch, i) != null) c++
+            }
+            c
+        }
+        doneChapters = pageLists.entries.count { (ch, urls) ->
+            urls.isNotEmpty() && DownloadStore.localPage(app, task.sourceKey, task.comicId, ch, urls.lastIndex) != null
+        }
         updateState(
             task, DownloadTask.State.RUNNING,
             doneChapters = doneChapters, totalChapters = all.size,
@@ -250,8 +261,10 @@ object MangaDownloader {
                 async {
                     pageSem.withPermit {
                         if (isCancelled(task)) return@withPermit 0
+                        val existed = DownloadStore.localPage(app, task.sourceKey, task.comicId, chapter, idx) != null
                         val ok = downloadPage(app, task, chapter, idx + 1, url)
-                        if (ok) onPageDone()
+                        // 已存在页在 donePages 初始化时已计入，这里不再重复回调
+                        if (ok && !existed) onPageDone()
                         if (ok) 1 else 0
                     }
                 }

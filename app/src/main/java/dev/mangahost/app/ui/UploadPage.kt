@@ -61,6 +61,7 @@ fun UploadPage(
     var uploadSource by remember { mutableStateOf(true) }
     var showPicker by remember { mutableStateOf(false) }
     var uploadRes by remember { mutableStateOf(WatchUploader.resolution) }
+    var hasCp by remember { mutableStateOf(WatchUploader.hasCheckpoint(ctx)) }
     val snap = WatchUploader.snapshot
     val logs = WatchUploader.logs
 
@@ -144,6 +145,29 @@ fun UploadPage(
                     )
                 }
             }
+            // 断点续传
+            if (hasCp) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), colors = CardDefaults.defaultColors()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                MiuixText("存在未完成的上传", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                MiuixText(
+                                    "再点开始上传将从断点继续，只补未传的页",
+                                    fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+                            TextButton(text = "清除断点", onClick = {
+                                WatchUploader.clearCheckpoint(ctx)
+                                hasCp = false
+                            })
+                        }
+                    }
+                }
+            }
             // 先下发源配置
             item {
                 LiquidSwitchRow(
@@ -169,6 +193,12 @@ fun UploadPage(
                             text = "本 ${snap.doneBooks}/${snap.totalBooks}  ·  页 ${snap.donePages}/${snap.totalPages}",
                             fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
+                        if (snap.resumedPages > 0) {
+                            MiuixText(
+                                text = "续传：已跳过 ${snap.resumedPages} 页",
+                                fontSize = 11.sp, color = MiuixTheme.colorScheme.primary,
+                            )
+                        }
                         snap.error?.let {
                             MiuixText("错误：$it", fontSize = 12.sp, color = MiuixTheme.colorScheme.error)
                         }
@@ -186,6 +216,7 @@ fun UploadPage(
                             val src = sources.firstOrNull { it.key == currentKey }
                             if (src != null && !snap.running) {
                                 WatchUploader.start(ctx, src, comicIds, uploadSource)
+                                hasCp = WatchUploader.hasCheckpoint(ctx)
                             }
                         },
                         modifier = Modifier.weight(1f).height(48.dp),
