@@ -47,6 +47,15 @@ object UpdateCenter {
     private const val RAW_BASE = "https://raw.githubusercontent.com/$OWNER/$REPO/main"
     private const val API_BASE = "https://api.github.com/repos/$OWNER/$REPO"
 
+    /**
+     * 阿里云托管（2026-12-22 用户要求）：公告 JSON 与 release 摘要放阿里云静态目录，
+     * 国内直连、不受 GitHub 限流影响；GitHub 那份仍同步更新，保证老版本还能收到更新。
+     * 目录：/var/www/mangahost（nginx 8808 端口 /mangahost/）
+     */
+    private const val ALIYUN_BASE = "http://8.163.55.49:8808/mangahost"
+    private const val ALIYUN_ANNOUNCE = "$ALIYUN_BASE/announcement.json"
+    private const val ALIYUN_RELEASES = "$ALIYUN_BASE/releases.json"
+
     /** 下载/raw 用：xsadwsd 最快放最前（2026-12-21 实测 ~725KB/s）。 */
     private val MIRRORS = listOf(
         "https://ghproxy.io/",
@@ -131,10 +140,14 @@ object UpdateCenter {
      */
     fun check(): Result {
         val announceRaw = fetchFirst(buildList {
+            // 阿里云优先（国内直连稳定）
+            add(ALIYUN_ANNOUNCE)
             MIRRORS.forEach { add(it + RAW_BASE + "/$ANNOUNCEMENT_PATH") }
             add("$RAW_BASE/$ANNOUNCEMENT_PATH")
         })
         val releaseRaw = fetchFirst(buildList {
+            // 阿里云优先（JSON 摘要，含 apk/rpk 直链与 sha256）
+            add(ALIYUN_RELEASES)
             add("$API_BASE/releases?per_page=30")
             API_MIRRORS.forEach { add(it + "$API_BASE/releases?per_page=30") }
         })
@@ -368,7 +381,10 @@ object UpdateCenter {
                 }
                 try {
                     if (conn.responseCode == 200) {
-                        val total = conn.contentLengthLong
+                        // 镜像（ghproxy 系）常返回 chunked → contentLengthLong = -1，
+                        // 进度条会一直 0。用 release.apkSize 兜底，保证有确定进度。
+                        val headerTotal = conn.contentLengthLong
+                        val total = if (headerTotal > 0) headerTotal else release.apkSize
                         conn.inputStream.use { input ->
                             out.outputStream().use { o ->
                                 val buf = ByteArray(32 * 1024)
@@ -430,7 +446,8 @@ object UpdateCenter {
                 }
                 try {
                     if (conn.responseCode == 200) {
-                        val total = conn.contentLengthLong
+                        val headerTotal = conn.contentLengthLong
+                        val total = if (headerTotal > 0) headerTotal else release.rpkSize
                         conn.inputStream.use { input ->
                             out.outputStream().use { o ->
                                 val buf = ByteArray(32 * 1024)

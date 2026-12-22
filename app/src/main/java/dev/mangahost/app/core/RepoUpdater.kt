@@ -56,6 +56,13 @@ object RepoUpdater {
         try { checkAll(ctx) } finally { checking = false }
     }
 
+    /**
+     * 只检查、不下载。
+     *
+     * 2026-12-22 用户反馈：一进软件就直接拉包了，应该在「启动源时」才拉。
+     * 所以这里只对比远端 sha 与本地 sha，把「有更新」记到 [states]，
+     * 真正的下载交给 [HostOrchestrator] 启动该源时的 ensureWithUpdateCheck。
+     */
     private suspend fun checkAll(ctx: Context) {
         lastError = null
         val mirror = AppSettings.sourceMode.mirror
@@ -73,15 +80,11 @@ object RepoUpdater {
                 continue
             }
             out[id] = true
-            AppLog.i(TAG, "发现上游更新，自动拉取：$id（${local?.take(7) ?: "未拉取"} → ${remote.take(7)}）")
-            val ok = RepoFetcher.ensureWithUpdateCheck(ctx, id, mirror) != null
-            out[id] = if (ok) false else null
-            if (ok) AppLog.i(TAG, "自动更新完成：$id @${remote.take(7)}")
-            else AppLog.w(TAG, "自动拉取失败，回滚旧副本：$id")
+            AppLog.i(TAG, "发现上游更新（启动该源时再拉取）：$id（${local?.take(7) ?: "未拉取"} → ${remote.take(7)}）")
         }
         states = out
         lastCheckAt = System.currentTimeMillis()
         val n = out.count { it.value == true }
-        AppLog.i(TAG, "全源检查完成：${out.size} 个仓库，${n} 个有更新")
+        AppLog.i(TAG, "全源检查完成：${out.size} 个仓库，${n} 个有更新（未自动拉取）")
     }
 }

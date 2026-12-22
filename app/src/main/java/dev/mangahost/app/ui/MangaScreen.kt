@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -566,7 +567,7 @@ private fun SharedTransitionScope.MangaResultsPhase(
     val gridState = rememberLazyStaggeredGridState()
     var focused by remember { mutableStateOf(false) }
     val scrimAlpha by animateFloatAsState(if (focused) 0.35f else 0f, tween(220), label = "scrim")
-    val barHeight by animateDpAsState(if (focused) 56.dp else 44.dp, tween(220), label = "barH")
+
 
     // 触底加载更多：near end & hasMore & !loadingMore
     val shouldLoadMore by remember {
@@ -593,13 +594,14 @@ private fun SharedTransitionScope.MangaResultsPhase(
         }
         Column(modifier = Modifier.fillMaxSize()) {
         // 顶部固定搜索栏（不参与滚动）
+        // 2026-12-22 修复：原来 height(topInset + barHeight) 又在里面扣 top/bottom padding，
+        // 未聚焦时 44dp - 6 - 8 = 30dp，而 Material3 TextField 最小 56dp → 文字和放大镜全被裁掉。
+        // 改成 wrapContentHeight，只给 top inset 和最小 56dp 的高度。
         Row(
-            // 高度必须把 topInset 算进去：先前 height(barHeight) 后又 padding(top=topInset+6)
-            // 是从 44dp 里扣 padding → 内容区高度 ≤ 0 → 搜索栏"透明看不见但能点"。
             modifier = Modifier
                 .fillMaxWidth()
-                .height(topInset + barHeight)
-                .padding(top = topInset + 6.dp, start = 8.dp, end = 8.dp, bottom = 8.dp),
+                .padding(top = topInset + 4.dp, start = 8.dp, end = 8.dp, bottom = 4.dp)
+                .heightIn(min = 56.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {

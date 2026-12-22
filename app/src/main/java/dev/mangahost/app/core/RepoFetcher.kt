@@ -39,9 +39,13 @@ object RepoFetcher {
         "https://ghproxy.net/https://github.com",
         "https://gh-proxy.com/https://github.com",
     )
-    /** API（api.github.com）用：xsadwsd 代理 API 会吃匿名限流 403，不给它。 */
+    /**
+     * API（api.github.com）用：镜像根（不是 github.com 根）。
+     * 之前误写成 gh-proxy.com/https://github.com，再拼 /https://api.github.com/repos
+     * 变成 gh-proxy.com/https://github.com/https://api.github.com/... → 404（日志已见）。
+     */
     private val API_MIRRORS = listOf(
-        "https://gh-proxy.com/https://github.com",
+        "https://gh-proxy.com/",
     )
 
     private fun mirrorUrl(mirrorBase: String, repoId: String, branch: String): String =
@@ -77,10 +81,12 @@ object RepoFetcher {
                 MIRRORS.forEach { candidates.add(mirrorUrl(it, repoId, b)) }
                 candidates.add(directUrl(repoId, b))
             } else {
+                // 官方源：只用 GitHub 直连；镜像只在「直连全部失败」时才作为兜底。
+                // 2026-12-22 用户反馈：选了官方源却走镜像拉包 → 直连成功绝不碰镜像。
                 candidates.add(directUrl(repoId, b))
-                MIRRORS.forEach { candidates.add(mirrorUrl(it, repoId, b)) }
             }
         }
+
 
         for (u in candidates) {
             if (fetchOne(ctx, repoId, dir, u)) {
@@ -160,11 +166,12 @@ object RepoFetcher {
         val branches = branchesOf(repoId)
         val apiBases = buildList {
             if (mirror) {
-                API_MIRRORS.forEach { add("$it/https://api.github.com/repos") }
+                API_MIRRORS.forEach { add("$it" + "https://api.github.com/repos") }
                 add("https://api.github.com/repos")
             } else {
+                // 官方源：只用 api.github.com，不走镜像（用户明确要求：源更新的拉取是否走镜像
+                // 由主页面「源」选择控制，官方就是官方）
                 add("https://api.github.com/repos")
-                API_MIRRORS.forEach { add("$it/https://api.github.com/repos") }
             }
         }
         for (b in branches) {
