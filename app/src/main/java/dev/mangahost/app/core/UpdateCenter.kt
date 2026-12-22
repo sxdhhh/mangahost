@@ -199,7 +199,13 @@ object UpdateCenter {
             if (curN == null) return true
             if (relN > curN) return true
             if (relN < curN) return false
-            return tag != currentVersionName && isPrereleaseTag(tag)
+            if (tag == currentVersionName) return false
+            // 同一 N 代号：
+            //  - 当前是预发布、release 是正式版 → 应该提示升级（N7-pre.84 → N7）
+            //  - release 是预发布（且 tag 不同）→ 提示（N7-pre.84 → N7-pre.85）
+            //  - 当前是正式版 → 不再推同 N 的任何版本
+            if (isPrereleaseTag(currentVersionName) && !isPrereleaseTag(tag)) return true
+            return isPrereleaseTag(tag)
         }
         return parseVersionCode(tag) > currentVersionCode
     }
@@ -258,10 +264,18 @@ object UpdateCenter {
         }.getOrNull()
     }
 
-    /** 版本排序权重：N 系列 > 旧 vN 系列；N 系列内按 n 大小，旧系列按 parseVersionCode。 */
+    /**
+     * 版本排序权重：N 系列 > 旧 vN 系列；N 系列内按 n 大小，旧系列按 parseVersionCode。
+     *
+     * 2026-12-22：同 N 代号里正式版要高于预发布版（N7 > N7-pre.84），
+     * 这样列表里同时有 N7 和 N7-pre.84 时优先推正式版。
+     */
     private fun versionRank(tag: String): Int {
         val n = nSeriesOf(tag)
-        return if (n != null) 1_000_000 + n else parseVersionCode(tag)
+        return if (n != null) {
+            val base = 1_000_000 + n * 10
+            if (isPrereleaseTag(tag)) base else base + 5
+        } else parseVersionCode(tag)
     }
 
     private fun parseReleaseObject(o: JSONObject): ReleaseInfo? {
