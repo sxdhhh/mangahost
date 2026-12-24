@@ -180,7 +180,7 @@ fun UploadPage(
                         items = WatchUploader.Pace.entries.map { it.label },
                         selectedIndex = uploadPace.ordinal,
                         title = "上传节流",
-                        summary = uploadPace.label + " · 页末再停 ${uploadPace.pageGapMs}ms",
+                        summary = uploadPace.label + " · 页间停 ${uploadPace.pageGapMs}ms",
                         onSelectedIndexChange = { i2 ->
                             uploadPace = WatchUploader.Pace.entries[i2]
                             WatchUploader.pace = uploadPace

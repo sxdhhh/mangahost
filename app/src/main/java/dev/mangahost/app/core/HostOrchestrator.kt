@@ -228,12 +228,19 @@ object HostOrchestrator {
         }
     }
 
-    /** 本机 IP 访问地址（Wi-Fi/数据网 IP），拿不到返回 null。 */
+    /** 本机 IP 访问地址（只认 Wi-Fi），拿不到返回 null。
+     *
+     * 旧实现取「第一个非回环 IPv4」，在开了 VPN/代理的手机会拿到 tun 网段
+     * （实测 `Meta` → `198.18.0.1/30`）或蜂窝 `rmnet`，手表根本路由不到。
+     * 只认 `wlan*` / `eth*` / `ap*` 这类真正可被同网段设备访问的接口。
+     */
     private fun lanAddress(port: Int): String? = runCatching {
         val ifaces = java.net.NetworkInterface.getNetworkInterfaces() ?: return null
         var ip: String? = null
         for (ni in ifaces) {
             if (!ni.isUp || ni.isLoopback) continue
+            val name = ni.name
+            if (!(name.startsWith("wlan") || name.startsWith("eth") || name.startsWith("ap"))) continue
             for (ia in ni.inetAddresses) {
                 if (ia.isLoopbackAddress) continue
                 val host = ia.hostAddress ?: continue

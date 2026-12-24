@@ -140,14 +140,14 @@ object WatchSync {
     private val deleteTimers = HashMap<String, java.util.concurrent.ScheduledFuture<*>>()
 
     /**
-     * 分片原始字节上限。
+     * 分片原始字节上限（base64 字符数的一半 ≈ 原始字节）。
      *
-     * bandcomic `interconnfetch.js` 声明 32768（base64 后约 43.7K + JSON 外壳，
-     * 仍压在 QAIC 48K 下「待真机验证」）；真机实测 **失败**：
-     * `WearableBridge: 发送失败：sendMessage failed（46406B）` → 大分片直接超限。
-     * 注释自己也写「24K 已实测可行，若失败退回 24576」。这里取 24576。
+     * 真机实测：帧 31299B 能发、33252B 必失败 → xms-wearable `sendMessage`
+     * 的帧上限落在 31.3–33.2KB 之间。旧值 24576 字节原始分片 base64 后
+     * 32768 字符 → 整帧 33252B，正好越过上限，fetch-chunk 死锁在 seq0。
+     * 取 16384 字节 → 整帧 ≈ 21.9KB，留足余量。
      */
-    private const val MAX_CHUNK = 24576
+    private const val MAX_CHUNK = 16384
     private const val ACK_WINDOW = 4
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -725,13 +725,36 @@ object WatchSync {
         put("stream", true)
     }
 
+    /** 手表网桥请求的 URL 兜底改写。
+     *
+     * 手表 `preferBridge` 只在握手时读一次（`hs_pong.settings`）；用户在表上开关它
+     * 不会重新握手，手机仍会按旧值下发 LAN 地址（可能是 VPN tun `198.18.x.x`
+     * 或蜂窝 `10.x`）。网桥请求是由手机代发的 HTTP，这些地址手机自己也连不上
+     * → `Failed to connect`。这里把「私网/VPN 地址 + 端口等于本地服务端口」的
+     * 请求改回 `127.0.0.1:<port>`，保证桥模式永远可用。
+     */
+    private fun rewriteBridgeUrl(url: String): String {
+        val u = runCatching { java.net.URL(url) }.getOrNull() ?: return url
+        val host = u.host.lowercase()
+        if (host == "127.0.0.1" || host == "localhost" || host == "::1") return url
+        val private = host.startsWith("198.18.") ||
+            host.startsWith("10.") ||
+            host.startsWith("192.168.") ||
+            (host.startsWith("172.") && host.split(".").getOrNull(1)?.toIntOrNull() in 16..31)
+        if (!private) return url
+        val ready = HostOrchestrator.state as? HostOrchestrator.State.Ready ?: return url
+        val port = u.port
+        if (port <= 0 || port != ready.port) return url
+        return "${u.protocol}://127.0.0.1:$port${u.path}" + (if (u.query != null) "?${u.query}" else "")
+    }
     private fun handleFetch(id: String, url: String, options: JSONObject) {
         try {
+            val target = rewriteBridgeUrl(url).also { if (it != url) log("桥请求改写：$url → $it") }
             val method = options.optString("method", "GET").uppercase()
             val headers = options.optJSONObject("headers") ?: JSONObject()
             val body = options.optString("body", "")
             val raw = options.optBoolean("raw", false)
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            val conn = (URL(target).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 connectTimeout = 15000
                 readTimeout = 20000
@@ -771,7 +794,9 @@ object WatchSync {
     }
 
     private fun sendFetchResponse(id: String, status: Int, headers: JSONObject, bytes: ByteArray, raw: Boolean) {
-        if (bytes.size <= 24 * 1024) {
+        // 单帧阈值与分片上限同源：base64 后 16KiB→21.8K 字符，加 JSON 外壳仍压在
+        // 实测 31.3KB 安全线内（旧值 24KiB 会拼出 32–33KB 的单条帧，必失败）。
+        if (bytes.size <= MAX_CHUNK) {
             val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
             val resp = JSONObject().apply {
                 put("tag", "fetch")

@@ -77,24 +77,34 @@ object WatchUploader {
     var resolution: Resolution by mutableStateOf(Resolution.FOLLOW_WATCH)
 
     /**
-     * 上传节流档位。
+     * 上传节流档位（页间停顿）。
      *
-     * 手表端 `handleImportComicChunk` 收到分片**立刻回 ack，不等写盘**（`startImportWrite`
-     * 异步无背压），所以「ack 前进」不代表「写盘完成」。滑窗虽然限制了在途帧数，
-     * 但 ack 一前进就补新帧 → 实际仍是全速，手表写盘队列堆爆 → 重启。
-     * 这里按「每 N 片停一次 + 每页末尾再停一次」给它清队列的时间。
+     * 手表端 `handleImportComicChunk` 收到分片**立刻回 ack，不等写盘**
+     * （`startImportWrite` 的 `inflightWrites` 无上限），所以「累计 ACK 前进」只代表
+     * base64 进了 JS 堆，不代表 `writeArrayBuffer` 完成。窗口再小也挡不住
+     * 「整页连发」——唯一有效的是**页闸**：当前页的片全部 ACK 完，再停 [pageGapMs]
+     * 才放行下一页（见 [sendWindowed] 的 pageCap）。这一停给 `join("")` 峰值内存
+     * 释放 + GC + 写盘留出时间，是长期上传不触发手表重启的关键。
      */
-    enum class Pace(val label: String, val burstChunks: Int, val gapMs: Long, val pageGapMs: Long) {
-        SAFE("安全（4片 / 停2s）", 4, 2000L, 800L),
-        BALANCED("均衡（4片 / 停0.8s）", 4, 800L, 300L),
-        FAST("快速（4片 / 停0.2s）", 4, 200L, 0L),
+    enum class Pace(val label: String, val pageGapMs: Long) {
+        SAFE("安全（每页停 1.2s）", 1200L),
+        BALANCED("均衡（每页停 0.6s）", 600L),
+        FAST("快速（每页停 0.2s）", 200L),
     }
 
     var pace: Pace by mutableStateOf(Pace.SAFE)
 
     private const val TAG = "Upload"
-    /** 分片大小（base64 字符）。官方 32768；本端 WearableBridge 实测 46KB 帧超限，取 24576。 */
-    private const val CHUNK_CHARS = 24576
+    /**
+     * 分片大小（base64 字符）。
+     *
+     * 官方 32768；xms-wearable 的 sendMessage 实测帧上限 31.3–33.2KB：
+     * 32768 字符 → 整帧 ≈ 33.2KB 必失败（日志 `sendMessage failed（33252B）`）。
+     * 16384 → 整帧 ≈ 21.9KB，稳定。
+     */
+    private const val CHUNK_CHARS = 16384
+    /** header ack 后等手表建目录（handleImportComicHeader 的 mkdir 是异步的）。 */
+    private const val DIR_SETTLE_MS = 400L
     private const val ACK_TIMEOUT_MS = 5000L
     private const val CHUNK_ACK_TIMEOUT_MS = 1500L
     private const val CHUNK_MAX_ROUNDS = 4
@@ -106,7 +116,7 @@ object WatchUploader {
     /** 滑窗：窗口上限（官方 clamp 1..16；手表默认 4）。 */
     private const val WINDOW_MAX = 16
     /** 每页发完后的节流间隔（逐片停等路径用）。 */
-    private const val PAGE_GAP_MS = 120L
+    private const val PAGE_GAP_MS = 800L
     /** 手表端 `importChapterProtocol` 常量（bandcomic `comicImport.js`）。 */
     private const val CHAPTER_IMPORT_PROTOCOL = 1
     /** 断点记录文件名（仅用于 UI 提示「存在未完成的上传」，不再用于跳过已传页）。 */
@@ -543,10 +553,14 @@ object WatchUploader {
         sessionId: String, name: String, chunked: List<Pair<String, List<String>>>,
         window: Int, totalChunks: Int,
     ): Boolean {
-        // 全局顺序：按文件顺序、文件内按片序
+// 全局顺序：按文件顺序、文件内按片序
         val order = ArrayList<Triple<String, Int, Int>>(totalChunks) // (fileKey, index, total)
+        // 每页独占的 gseq 区间终点（exclusive）：窗口右边界会被它截断，
+        // 保证同一时刻只有 1 页在手表侧落盘（dataBridge.inflightWrites 无上限）。
+        val pageEnd = ArrayList<Int>(chunked.size)
         for ((fileKey, parts) in chunked) {
             for (ci in parts.indices) order.add(Triple(fileKey, ci, parts.size))
+            pageEnd.add(order.size)
         }
         val ch = Channel<Int>(Channel.UNLIMITED)
         ackChannel = ch
@@ -555,15 +569,16 @@ object WatchUploader {
         var next = 0          // 下一个待发 gseq
         var retry = 0
         var retxBase = -1
-        var sentFrontier = 0
         var pagesDone = 0
-
-        var burstLeft = pace.burstChunks
+        var page = 0          // 当前正在传的页（pageEnd 下标）
         var aborted = false
         var abortReason = ""
 
         suspend fun pump() {
-            while (!aborted && next < base + window && next < totalChunks) {
+            // 页闸：窗口右边界 = min(累计ACK + window, 当前页末)。下一页的片绝不提前发。
+            val pageCap = pageEnd.getOrElse(page) { totalChunks }
+            val limit = minOf(base + window, pageCap, totalChunks)
+            while (!aborted && next < limit) {
                 if (!snapshot.running) return
                 val g = next
                 val (fileKey, ci, total) = order[g]
@@ -578,7 +593,6 @@ object WatchUploader {
                     put("data", chunked.first { it.first == fileKey }.second[ci])
                 }
                 next++
-                sentFrontier = maxOf(sentFrontier, next)
                 // 等 transport 回执：不等的话 sendMessage 会瞬间堆一堆，手表侧直接压爆
                 val sent = sendRawAwait(msg.toString())
                 if (!sent) {
@@ -586,20 +600,12 @@ object WatchUploader {
                     abortReason = "发送失败（第 $g/$totalChunks 片，手表可能已重启）"
                     return
                 }
-                // 节流：每 N 片停一次（写盘背压，用户指定节奏）
-                burstLeft--
-                if (burstLeft <= 0) {
-                    burstLeft = pace.burstChunks
-                    if (next < totalChunks) delay(pace.gapMs)
-                }
-                // 一页的最后一篇发完再停一次，直接压低「页完成速率」
-                if (pace.pageGapMs > 0L && ci == total - 1 && next < totalChunks) {
-                    delay(pace.pageGapMs)
-                }
             }
         }
 
         try {
+            // header ack 后手表还在异步 mkdir，等它建完目录再发首片
+            if (DIR_SETTLE_MS > 0L) delay(DIR_SETTLE_MS)
             pump()
             while (base < totalChunks) {
                 if (!snapshot.running) return false
@@ -615,10 +621,6 @@ object WatchUploader {
                         addLog("滑窗 ACK 超时重发超限（base=$base/$totalChunks）")
                         return false
                     }
-                    if (aborted) {
-                        addLog(abortReason.ifBlank { "发送中断" })
-                        return false
-                    }
                     next = base
                     pump()
                     if (aborted) {
@@ -632,11 +634,20 @@ object WatchUploader {
                     next = maxOf(next, base)
                     retry = 0
                     retxBase = -1
-                    // 进度：按已确认的 gseq 折算到「页」（一个文件 = 一页）
-                    val doneFiles = order.take(base).map { it.first }.distinct().size
+                    // 页闸推进：累计 ACK 越过整页区间才放下一页，并给写盘/GC 让时间
+                    // （手表 ack 不等写盘，inflightWrites 无上限 → 只能靠发送方闸住）。
+                    var advanced = false
+                    while (page < pageEnd.size && base >= pageEnd[page]) {
+                        page++
+                        advanced = true
+                    }
+                    val doneFiles = page.coerceAtMost(chunked.size)
                     if (doneFiles != pagesDone) {
                         pagesDone = doneFiles
                         snapshot = snapshot.copy(donePages = pagesDone, totalPages = chunked.size)
+                    }
+                    if (advanced && page < pageEnd.size && pace.pageGapMs > 0L) {
+                        delay(pace.pageGapMs)
                     }
                     pump()
                 } else if (ack == base && next > base && retxBase != base) {
@@ -646,6 +657,8 @@ object WatchUploader {
                     pump()
                 }
             }
+            // 最后一页也要落盘：收尾前给一次停顿
+            if (pace.pageGapMs > 0L) delay(pace.pageGapMs)
             snapshot = snapshot.copy(donePages = chunked.size, totalPages = chunked.size)
             return true
         } finally {

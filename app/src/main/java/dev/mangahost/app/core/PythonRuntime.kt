@@ -162,7 +162,9 @@ object PythonRuntime {
             append("sys.path.insert(0, os.path.join(d, 'cloud-functions')); ")
             append("os.chdir(d); ")
             append("from backend import app; ")
-            append("app.run(host='127.0.0.1', port=int(os.environ['PORT']), ")
+            // 绑 0.0.0.0：直连（preferBridge=false）时手表要访问「手机 LAN 地址:端口」，
+            // 只绑 127.0.0.1 会 Connection refused。本机回调走 127.0.0.1 仍可达。
+            append("app.run(host='0.0.0.0', port=int(os.environ['PORT']), ")
             append("threaded=True, use_reloader=False)")
         }
 
