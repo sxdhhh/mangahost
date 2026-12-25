@@ -37,6 +37,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -50,7 +54,9 @@ import dev.mangahost.app.core.DownloadTask
 import dev.mangahost.app.core.MangaDownloader
 import dev.mangahost.app.core.MangaRepository
 import dev.mangahost.app.core.MangaSource
+import dev.mangahost.app.core.MangaStore
 import dev.mangahost.app.core.DownloadStore
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import dev.mangahost.app.core.HostOrchestrator
 import dev.mangahost.app.core.ImageCache
 import dev.mangahost.app.core.MangaSourceLoader
@@ -109,7 +115,11 @@ fun MangaDetailPage(
         if (src == null) { error = "找不到源：$sourceKey"; return@LaunchedEffect }
         val r = MangaRepository.detail(src, comicId)
         r.fold(
-            onSuccess = { detail = it },
+            onSuccess = {
+                detail = it
+                // 源在 detail 里带了完整章节目录，直接用真实章节名铺满列表（不再等点击才懒取）
+                if (it.chapterTitles.isNotEmpty()) chapterTitles = it.chapterTitles
+            },
             onFailure = { error = it.message ?: "拉取详情失败" },
         )
         task = DownloadStore.find(comicId, sourceKey)
@@ -131,9 +141,29 @@ fun MangaDetailPage(
     AppScaffold(
         title = title.ifBlank { detail?.name ?: "详情" },
         onBack = onBack,
+        // 容器底色交给 CoverContainerBackground（从卡片矩形长成全屏的圆角矩形），
+        // 这里必须是透明，否则「页面容器从卡片形态过渡到详情页形态」这一步就被纯色盖掉了。
+        containerColor = Color.Transparent,
+        // 顶栏（返回键 + 标题）跟着内容一起淡入，避免容器还在卡片形态时顶栏就蹦出来
+        topBarAlpha = { CoverTransition.pageAlpha(CoverTransition.progress) },
     ) { _ ->
         val topInset = LocalTopBarInset.current
         val bottomLimit = LocalScrollBottomLimit.current
+        Box(Modifier.fillMaxSize()) {
+        // 容器背景：卡片矩形 → 全屏（绘制期读进度，零重组）
+        CoverContainerBackground()
+        // 详情页内容整体淡入（p 0.52→0.86），避免容器还没长开就露出内容
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = CoverTransition.pageAlpha(CoverTransition.progress)
+                },
+        ) {
+        // 阶段 E/F：真实数据未到 → 骨架屏；到了 → 真实内容（同一 LazyColumn 结构，不跳动）
+        if (detail == null && error == null) {
+            MangaDetailSkeleton(topInset, bottomLimit)
+        } else {
         WithSharedScope {
             val sts = this
             LazyColumn(
@@ -148,23 +178,27 @@ fun MangaDetailPage(
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(120.dp)
-                                .aspectRatio(0.75f)
-                                .clip(RoundedCornerShape(12.dp)),
+                                .width(CoverTransition.DETAIL_COVER_WIDTH_DP.dp)
+                                .aspectRatio(CoverTransition.COVER_ASPECT)
+                                .onGloballyPositioned { c ->
+                                    // 共享封面动画的终点：详情页封面的窗口矩形
+                                    CoverTransition.reportTarget(c.boundsInWindow())
+                                }
+                                .clip(RoundedCornerShape(CoverTransition.DETAIL_COVER_CORNER_DP.dp)),
                         ) {
                             if (coverUrl.isNotEmpty()) {
-                                with(sts) {
-                                    AsyncImage(
-                                        model = ImageCache.request(ctx, coverUrl),
-                                        contentDescription = title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize().sharedElementWithCallerManagedVisibility(
-                                            rememberSharedContentState("cover-$comicId"),
-                                            true,
-                                            { _, _ -> tween(320) },
-                                        ),
-                                    )
-                                }
+                                AsyncImage(
+                                    model = ImageCache.request(ctx, coverUrl),
+                                    contentDescription = title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        // 与覆盖层交叉：p<0.88 时隐藏（由 SharedCoverLayer 显示），
+                                        // p→1 时淡入，之后滚动不再有固定层遮挡
+                                        .graphicsLayer {
+                                            alpha = CoverTransition.coverHandoff(CoverTransition.progress)
+                                        },
+                                )
                             }
                         }
                         Column(
@@ -223,7 +257,12 @@ fun MangaDetailPage(
                             onClick = {
                                 detail?.let { d ->
                                     if (d.totalChapters > 0) {
-                                        onRead(d.totalChapters, chapterTitles[d.totalChapters] ?: "")
+                                        // 不再永远跳最后一话（那正好是上游最容易 404 的一话）。
+                                        // 有进度就接着上次读，没进度从第 1 话开始。
+                                        val saved = MangaStore.readProgress(sourceKey, comicId)
+                                            .coerceIn(1, d.totalChapters)
+                                        val target = if (saved > 0) saved else 1
+                                        onRead(target, chapterTitles[target] ?: "")
                                     }
                                 }
                             },
@@ -382,6 +421,9 @@ fun MangaDetailPage(
                 }
             }
         }
+        }
+        }
+        }
     }
 }
 
@@ -398,6 +440,10 @@ private fun ChapterRow(
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp),
         colors = CardDefaults.defaultColors(),
+        // 原来只把 onClick 收进来却没绑到 Card 上，整行只有右边的下载按钮能点，
+        // 用户点章节名毫无反应（截图反馈：章节只能下载，不能点进去看）。
+        onClick = onClick,
+        pressFeedbackType = PressFeedbackType.Sink,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),

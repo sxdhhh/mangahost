@@ -37,6 +37,7 @@ import coil3.request.crossfade
 import dev.mangahost.app.core.DownloadStore
 import dev.mangahost.app.core.HostOrchestrator
 import dev.mangahost.app.core.MangaRepository
+import dev.mangahost.app.core.MangaStore
 import dev.mangahost.app.core.MangaSource
 import dev.mangahost.app.core.MangaSourceLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -77,6 +78,8 @@ fun MangaReaderPage(
     // 拉源（本地）+ 章节图 URL；失败重取一次（token 过期 404）
     LaunchedEffect(comicId, sourceKey, chapter, reloadKey) {
         error = null
+        // 一进阅读页就记住进度，详情页「继续阅读」据此跳回这里
+        MangaStore.setReadProgress(sourceKey, comicId, chapter)
         val base = (HostOrchestrator.state as? HostOrchestrator.State.Ready)?.localUrl
         val list = if (base != null) MangaSourceLoader.load(base) else null
         val src = list?.firstOrNull { it.key == sourceKey }

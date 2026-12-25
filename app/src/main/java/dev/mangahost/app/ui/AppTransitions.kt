@@ -141,6 +141,23 @@ object AppTransitions {
         }
     }
 
+    /**
+     * 详情页专用：**整页不做任何变换**（由 CoverTransition 的共享元素层接管）。
+     *
+     * 以前这里用 [DetailOpen] 把整页从卡片矩形放大 —— 那是「整页缩放」：
+     * 标题、章节、按钮跟着一起被压扁，看起来像缩小版截图，和封面共享元素还各跑各的。
+     * 现在详情页的「卡片长成页面」由 CoverContainerBackground + SharedCoverLayer
+     * 在同一个进度里完成，NavDisplay 只负责「这一层什么时候存在」。
+     * 时长取 1ms：push 立即到位，pop 由 Shell 先播完收起动画再出栈。
+     */
+    val DetailNone: NavTransition = navGraphicsTransition(
+        motion = NavMotion(
+            commit = NavSettleSpec.Tween(durationMillis = 1, easing = LinearEasing),
+            cancel = NavSettleSpec.Tween(durationMillis = 1, easing = LinearEasing),
+            programmatic = NavSettleSpec.Tween(durationMillis = 1, easing = LinearEasing),
+        ),
+    ) { /* 整页零变换：视觉全部由 CoverTransition 的四层负责 */ }
+
     /** 缩放移出：新页从 0.86 放大淡入，下层缩到 0.86 后压暗。 */
     val Scale: NavTransition = navGraphicsTransition(
         motion = OpenMotion,

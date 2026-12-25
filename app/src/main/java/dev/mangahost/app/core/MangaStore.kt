@@ -12,6 +12,7 @@ import org.json.JSONArray
 object MangaStore {
     private const val PREFS = "mangahost_manga"
     private const val KEY_HISTORY = "search_history"
+    private const val KEY_PROGRESS = "read_progress"
     private const val MAX_HISTORY = 20
 
     private var prefs: SharedPreferences? = null
@@ -53,6 +54,39 @@ object MangaStore {
     /** 清空历史。 */
     fun clearHistory() {
         save(emptyList())
+    }
+
+    // ---------------- 阅读进度（sourceKey|comicId → 章节号） ----------------
+    private fun progressKey(sourceKey: String, comicId: String) = "$sourceKey|$comicId"
+
+    private fun progressMap(): Map<String, Int> {
+        val raw = prefs?.getString(KEY_PROGRESS, null) ?: return emptyMap()
+        return runCatching {
+            val o = org.json.JSONObject(raw)
+            val out = HashMap<String, Int>(o.length())
+            val it = o.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                out[k] = o.optInt(k, 0)
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    /** 上次读到第几话（没有记录返回 0）。 */
+    fun readProgress(sourceKey: String, comicId: String): Int =
+        progressMap()[progressKey(sourceKey, comicId)] ?: 0
+
+    /** 记录读到第几话（进阅读页 / 切换章节时调用）。 */
+    fun setReadProgress(sourceKey: String, comicId: String, chapter: Int) {
+        if (chapter <= 0) return
+        val map = progressMap().toMutableMap()
+        val k = progressKey(sourceKey, comicId)
+        if (map[k] == chapter) return
+        map[k] = chapter
+        val o = org.json.JSONObject()
+        map.forEach { (key, v) -> o.put(key, v) }
+        prefs?.edit()?.putString(KEY_PROGRESS, o.toString())?.apply()
     }
 
     private fun save(list: List<String>) {

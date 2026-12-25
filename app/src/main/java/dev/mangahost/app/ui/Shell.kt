@@ -9,15 +9,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.mangahost.app.core.AppLog
@@ -43,6 +47,7 @@ import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
 import top.yukonga.miuix.kmp.nav.gesture.PredictiveBackHandler
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 底部 Tab 栏的三项（主页 / 漫画 / 设置）。 */
@@ -99,17 +104,97 @@ fun MangahostShell() {
     val navigator = remember(backStack) { MangaNavigator(backStack) }
     val navTransition = AppTransitions.of(dev.mangahost.app.core.AppSettings.predictiveBackAnimation)
 
+    // ── 卡片 → 详情 共享元素转场：**一个 Animatable 驱动全部四层** ──
+    // 见 CoverTransition 注释：容器 / 封面 / 背景 / 内容都读同一个 p，不会两套动画各跑各的。
+    val scope = rememberCoroutineScope()
+    val coverAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    // 直接绑定（不是 LaunchedEffect）：动画第一帧就要能读到进度，不能等副作用跑完
+    CoverTransition.bind(coverAnim)
+
+    val topRoute = backStack.lastOrNull()
+    val onDetail = topRoute is MangaRoute.MangaDetail
+
+    // 进入详情：p 0 → 1。
+    // 两个必须的护栏：
+    //  1) 只有「锚点就是这条详情」才播 —— 否则从阅读页返回详情会再播一遍展开动画；
+    //  2) 从下载页等地方直接进详情（没点过卡片）→ anchor 为 null，直接给 p=1（不做动画）。
+    val detailRoute = topRoute as? MangaRoute.MangaDetail
+    // 已经展开过的漫画：详情 → 阅读 → 返回详情时不能重播展开动画
+    var expandedFor by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(detailRoute) {
+        val a = CoverTransition.anchor
+        if (detailRoute == null) return@LaunchedEffect
+        val fresh = a != null && a.comicId == detailRoute.comicId && expandedFor != detailRoute.comicId
+        if (fresh) {
+            expandedFor = detailRoute.comicId
+            coverAnim.snapTo(0f)
+            coverAnim.animateTo(
+                1f,
+                androidx.compose.animation.core.tween(
+                    CoverTransition.ENTER_MS,
+                    easing = CoverTransition.EnterEasing,
+                ),
+            )
+        } else {
+            // 不是从卡片进来的，或已经展开过（阅读页返回）：直接到位
+            coverAnim.snapTo(1f)
+        }
+    }
+
+    // 返回：先把 p 收回 0（封面缩回卡片），再真正出栈。
+    // dismissing 标记挡「动画过程中连按返回」—— 否则会连开两个协程、pop 两次。
+    var dismissing by remember { mutableStateOf(false) }
+    val dismissDetail: () -> Unit = dismiss@{
+        if (dismissing) return@dismiss
+        if (coverAnim.value > 0.01f) {
+            dismissing = true
+            scope.launch {
+                try {
+                    coverAnim.animateTo(
+                        0f,
+                        androidx.compose.animation.core.tween(
+                            CoverTransition.REVERSE_MS,
+                            easing = CoverTransition.ReverseEasing,
+                        ),
+                    )
+                    CoverTransition.clear()
+                    expandedFor = null
+                    navigator.pop()
+                } finally {
+                    dismissing = false
+                }
+            }
+        } else {
+            CoverTransition.clear()
+            expandedFor = null
+            navigator.pop()
+        }
+    }
+
     androidx.compose.animation.SharedTransitionLayout {
     androidx.compose.runtime.CompositionLocalProvider(LocalSharedScope provides this) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            // 窗口真实像素尺寸：给锚点夹回可见区用（原始卡片滚出屏幕时的回退）
+            .onGloballyPositioned { c ->
+                CoverTransition.windowSize = androidx.compose.ui.geometry.Size(
+                    c.size.width.toFloat(),
+                    c.size.height.toFloat(),
+                )
+            },
+    ) {
     NavDisplay(
         backStack = backStack,
         modifier = Modifier.fillMaxSize(),
-        onBack = { navigator.pop() },
+        onBack = { if (onDetail) dismissDetail() else navigator.pop() },
         transition = navTransition,
-        effects = NavDisplayEffects(dimAmount = 0.6f),
+        // 压暗由 CoverTransition 自己算（跟随卡片展开进度），NavDisplay 的 dim 置 0
+        effects = NavDisplayEffects(dimAmount = 0f),
     ) {
         entry<MangaRoute.Root> {
-            RootShell(navigator = navigator)
+            // 背景层：模糊 + 暗化 + 轻微缩小，随 p 联动（只作用于首页，不模糊详情）
+            CoverBackdrop { RootShell(navigator = navigator) }
         }
         entry<MangaRoute.About> {
             AboutPage(onBack = { navigator.pop() })
@@ -126,13 +211,13 @@ fun MangahostShell() {
         entry<MangaRoute.Log> {
             LogPage(onBack = { navigator.pop() })
         }
-        entry<MangaRoute.MangaDetail>(transition = AppTransitions.DetailOpen) { route ->
+        entry<MangaRoute.MangaDetail>(transition = AppTransitions.DetailNone) { route ->
             MangaDetailPage(
                 comicId = route.comicId,
                 sourceKey = route.sourceKey,
                 title = route.title,
                 coverUrl = route.coverUrl,
-                onBack = { navigator.pop() },
+                onBack = dismissDetail,
                 onRead = { chapter, chapterTitle ->
                     navigator.push(MangaRoute.MangaReader(route.comicId, route.sourceKey, chapter, chapterTitle))
                 },
@@ -173,6 +258,9 @@ fun MangahostShell() {
                 },
             )
         }
+    }
+    // 共享封面图片层：盖在整个 NavDisplay 之上（只在详情转场期间显示）
+    SharedCoverLayer()
     }
     }
     }

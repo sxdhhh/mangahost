@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlendMode as ComposeBlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
@@ -93,9 +94,13 @@ fun AppScaffold(
     bottomBar: (@Composable BoxScope.() -> Unit)? = null,
     topBarActions: (@Composable RowScope.() -> Unit)? = null,
     overlay: (@Composable BoxScope.() -> Unit)? = null,
+    /** 容器底色；null = 主题 surface。详情页传 Color.Transparent，把底色交给 CoverContainerBackground。 */
+    containerColor: Color? = null,
+    /** 顶栏透明度（详情页转场时随进度淡入）；null = 1。 */
+    topBarAlpha: (() -> Float)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    val surfaceColor = MiuixTheme.colorScheme.surface
+    val surfaceColor = containerColor ?: MiuixTheme.colorScheme.surface
     // 低版本（API < 33）：miuix-blur 不可用，走毛玻璃降级顶栏（不采样、不模糊）。
     if (GlassBackend.useLowPipeline || !isRuntimeShaderSupported()) {
         LowScaffold(
@@ -107,13 +112,14 @@ fun AppScaffold(
             bottomBar = bottomBar,
             topBarActions = topBarActions,
             overlay = overlay,
+            topBarAlpha = topBarAlpha,
             content = content,
         )
         return
     }
     // 采样源：先铺与 Scaffold 容器同色的打底，再记录页面内容。
     val backdrop = rememberLayerBackdrop {
-        drawRect(surfaceColor)
+        if (surfaceColor.alpha > 0f) drawRect(surfaceColor)
         drawContent()
     }
     Scaffold(
@@ -125,6 +131,7 @@ fun AppScaffold(
                 title = title,
                 onBack = onBack,
                 actions = topBarActions,
+                alpha = topBarAlpha,
             )
         },
     ) { innerPadding ->
@@ -173,18 +180,23 @@ private fun LowScaffold(
     bottomBar: (@Composable BoxScope.() -> Unit)? = null,
     topBarActions: (@Composable RowScope.() -> Unit)? = null,
     overlay: (@Composable BoxScope.() -> Unit)? = null,
+    topBarAlpha: (() -> Float)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = surfaceColor,
         topBar = {
+            Box(modifier = if (topBarAlpha != null) {
+                Modifier.graphicsLayer { alpha = topBarAlpha().coerceIn(0f, 1f) }
+            } else Modifier) {
             LowFrostedTopBar(
                 title = title,
                 onBack = onBack,
                 surfaceColor = surfaceColor,
                 actions = topBarActions,
             )
+            }
         },
     ) { innerPadding ->
         val topBarInset = innerPadding.calculateTopPadding()
@@ -218,6 +230,7 @@ private fun BlurredTopBar(
     title: String,
     onBack: (() -> Unit)?,
     actions: (@Composable RowScope.() -> Unit)?,
+    alpha: (() -> Float)? = null,
 ) {
     val blurSupported = isRuntimeShaderSupported()
     val colors = BlurDefaults.blurColors(
@@ -225,7 +238,11 @@ private fun BlurredTopBar(
             BlendColorEntry(color = MiuixTheme.colorScheme.surface.copy(alpha = 0.30f)),
         ),
     )
-    Box {
+    Box(
+        modifier = if (alpha != null) {
+            Modifier.graphicsLayer { this.alpha = alpha().coerceIn(0f, 1f) }
+        } else Modifier,
+    ) {
         if (blurSupported) {
             Box(
                 Modifier

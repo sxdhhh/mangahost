@@ -41,6 +41,8 @@ data class ComicDetail(
     val updateTime: String = "",
     /** 原样保留源返回的 detail JSON（未知字段也不丢）。 */
     val rawJson: String = "",
+    /** 源在 detail 里直接给的章节目录（章节号 → 标题），用于详情页直接显示真实章节名。 */
+    val chapterTitles: Map<Int, String> = emptyMap(),
 )
 
 /** 章节图片列表。 */
@@ -102,6 +104,15 @@ object MangaRepository {
                 // 字段明确是 0 → 就按 0 处理，绝不改写成 1。
                 // 否则详情页会凭空多出一个「第 1 话」，点进去必然 404。
                 // （日志：章节图失败（BZManga · yirenzhixiayirenzhixiayuanzhumanhua-michengzi））
+                val chapterTitles = HashMap<Int, String>()
+                obj.optJSONArray("chapters")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val c = arr.optJSONObject(i) ?: continue
+                        val num = c.optInt("num", i + 1)
+                        val t = c.optString("title", "").trim()
+                        if (num > 0 && t.isNotEmpty()) chapterTitles[num] = t
+                    }
+                }
                 val totalChapters = if (obj.has("total_chapters")) {
                     obj.optInt("total_chapters", 0).coerceAtLeast(0)
                 } else 1
@@ -121,6 +132,7 @@ object MangaRepository {
                     language = obj.optString("language", ""),
                     updateTime = obj.optString("time", "").ifEmpty { obj.optString("update_time", "") },
                     rawJson = obj.toString(),
+                    chapterTitles = chapterTitles,
                 )
             }.onFailure { AppLog.w(TAG, "详情失败（${src.key} · $comicId）：${it.message}") }
         }

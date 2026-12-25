@@ -905,6 +905,7 @@ private fun SharedTransitionScope.MangaCard(
     onClick: () -> Unit,
 ) {
     var cardRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var coverRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -912,7 +913,19 @@ private fun SharedTransitionScope.MangaCard(
                 cardRect = c.boundsInWindow()
             }
             .clickable {
-                cardRect?.let { CardAnchor.set(it) }
+                // 共享元素转场：记录**卡片**和**封面**两个窗口矩形（动画起点）
+                val c = cardRect
+                val cv = coverRect
+                if (c != null && cv != null && !CoverTransition.busy) {
+                    CoverTransition.setAnchor(
+                        CoverTransition.Anchor(
+                            comicId = item.comicId,
+                            coverUrl = item.coverUrl,
+                            card = c,
+                            cover = cv,
+                        ),
+                    )
+                }
                 onClick()
             },
         colors = CardDefaults.defaultColors(),
@@ -922,28 +935,22 @@ private fun SharedTransitionScope.MangaCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.75f)
+                    .onGloballyPositioned { c -> coverRect = c.boundsInWindow() }
                     .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                // 封面占位（未完成：第 3 轮接详情页的 sharedBounds 同 key）
+                // 封面：不再用 Compose sharedElement（和共享元素覆盖层是两套动画，会打架）。
+                // 连续变形改由 CoverTransition 的 SharedCoverLayer 接管。
                 if (item.coverUrl.isNotEmpty()) {
-                    with(sharedScope) {
-                        AsyncImage(
-                            model = ImageCache.request(LocalContext.current, item.coverUrl),
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            onError = { e ->
-                                dev.mangahost.app.core.AppLog.w("ImageCache", "封面加载失败(${item.comicId}): ${e.result.throwable?.message}")
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .sharedElementWithCallerManagedVisibility(
-                                    rememberSharedContentState("cover-${item.comicId}"),
-                                    true,
-                                    { _, _ -> tween(320, easing = FastOutSlowInEasing) },
-                                ),
-                        )
-                    }
+                    AsyncImage(
+                        model = ImageCache.request(LocalContext.current, item.coverUrl),
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        onError = { e ->
+                            dev.mangahost.app.core.AppLog.w("ImageCache", "封面加载失败(${item.comicId}): ${e.result.throwable?.message}")
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 } else {
                     // 无封面占位
                     Box(
