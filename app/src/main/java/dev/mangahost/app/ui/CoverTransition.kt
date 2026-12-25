@@ -102,7 +102,7 @@ object CoverTransition {
      * 记录起点。若原始卡片已滚出屏幕（部分或全部不可见），把锚点**夹回可见区**，
      * 否则动画会从一个屏幕外的位置飞进来（用户看不到起点，像凭空冒出）。
      */
-    fun setAnchor(a: Anchor) {
+    fun beginAnchor(a: Anchor) {
         val w = windowSize.width
         val h = windowSize.height
         anchor = if (w > 0f && h > 0f) {

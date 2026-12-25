@@ -917,7 +917,7 @@ private fun SharedTransitionScope.MangaCard(
                 val c = cardRect
                 val cv = coverRect
                 if (c != null && cv != null && !CoverTransition.busy) {
-                    CoverTransition.setAnchor(
+                    CoverTransition.beginAnchor(
                         CoverTransition.Anchor(
                             comicId = item.comicId,
                             coverUrl = item.coverUrl,
