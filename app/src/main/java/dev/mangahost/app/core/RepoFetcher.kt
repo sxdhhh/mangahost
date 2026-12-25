@@ -312,13 +312,18 @@ object RepoFetcher {
             AppLog.i(TAG, "拉取 $repoId ← $url")
             val bytes = download(url, 90_000)
             if (bytes.size < 200) throw IllegalStateException("下载内容过小（${bytes.size}B）")
-            if (dir.exists()) dir.deleteRecursively()
-            dir.mkdirs()
-            unzip(bytes, dir)
-            // 拉取后校验：至少有入口文件
-            val entries = dir.listFiles()?.map { it.name } ?: emptyList()
+            // 先解压到 staging，再替换旧目录。
+            // 不能「删旧目录 → 直接解压到 dir」：旧目录若有非本应用属主的残留文件
+            // （Android 上终端 root 跑过一次就会留下 uid 0 的文件），deleteRecursively
+            // 会静默失败，随后覆盖同名文件报 EACCES（日志：README.md: open failed: EACCES）。
+            val staging = File(dir.absolutePath + ".new")
+            if (staging.exists()) staging.deleteRecursively()
+            staging.mkdirs()
+            unzip(bytes, staging)
+            val entries = staging.listFiles()?.map { it.name } ?: emptyList()
             AppLog.i(TAG, "解压完成：${entries.size} 项")
             if (entries.isEmpty()) throw IllegalStateException("解压后为空")
+            installDir(staging, dir)
             true
         }.getOrElse {
             AppLog.w(TAG, "拉取失败（$url）：${it.message}")
@@ -374,6 +379,55 @@ object RepoFetcher {
             throw IllegalStateException("HTTP $code")
         }
         return conn.inputStream.use { it.readBytes() }
+    }
+
+    /**
+     * 用 staging 替换目标目录。
+     *
+     * 正常路径：旧目录能整体删掉 → 直接 rename staging → dir（原子、干净）。
+     * 异常路径：旧目录删不干净（残留了非本应用属主的文件）→ 逐文件覆盖，
+     * 并把「哪个文件写不进去」明说在日志里，而不是丢一个看不出所以然的 EACCES。
+     */
+    private fun installDir(staging: File, dir: File) {
+        if (dir.exists() && dir.deleteRecursively()) {
+            if (!staging.renameTo(dir)) {
+                dir.mkdirs()
+                val failed = mergeInto(staging, dir)
+                staging.deleteRecursively()
+                if (failed > 0) throw IllegalStateException(
+                    "替换仓库目录失败（$failed 个文件写不进去）；请删除 ${dir.absolutePath} 后重试"
+                )
+            }
+            return
+        }
+        // 旧目录删不干净
+        val failed = mergeInto(staging, dir)
+        staging.deleteRecursively()
+        if (failed > 0) throw IllegalStateException(
+            "仓库目录内有非本应用属主的文件（$failed 个）写不进去；请删除 ${dir.absolutePath} 后重试"
+        )
+        AppLog.w(TAG, "旧仓库目录未能整体删除（残留属主异常），已逐文件覆盖：${dir.name}")
+    }
+
+    /** 把 src 内容覆盖进 dest，返回写失败的文件数。 */
+    private fun mergeInto(src: File, dest: File): Int {
+        var failed = 0
+        src.listFiles()?.forEach { f ->
+            val target = File(dest, f.name)
+            if (f.isDirectory) {
+                if (!target.exists()) target.mkdirs()
+                failed += mergeInto(f, target)
+            } else {
+                runCatching {
+                    if (target.exists() && !target.canWrite()) target.delete()
+                    f.inputStream().use { i -> target.outputStream().use { o -> i.copyTo(o) } }
+                }.onFailure {
+                    failed++
+                    AppLog.w(TAG, "覆盖失败（${target.absolutePath}）：${it.message}")
+                }
+            }
+        }
+        return failed
     }
 
     /** 解压 zip，去掉 GitHub zip 的顶层目录（repo-main/）。 */
