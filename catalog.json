@@ -81,11 +81,11 @@
       "language": "python",
       "runnable": true,
       "sourceKey": "jmcomic",
-      "desc": "JMComic API（章节上游 502/风控，暂不可用）",
+      "desc": "JMComic API（已实测全链路通过；首次请求会自动更新域名表）",
       "branch": "main",
       "owner": "bandcomic",
       "repo": "RESTful-jmcomic-api",
-      "enabled": false
+      "enabled": true
     },
     {
       "id": "RESTful-copymanga-api",
