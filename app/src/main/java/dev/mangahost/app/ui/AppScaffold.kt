@@ -131,7 +131,7 @@ fun AppScaffold(
                 title = title,
                 onBack = onBack,
                 actions = topBarActions,
-                alpha = topBarAlpha,
+                alphaProvider = topBarAlpha,
             )
         },
     ) { innerPadding ->
@@ -188,7 +188,10 @@ private fun LowScaffold(
         containerColor = surfaceColor,
         topBar = {
             Box(modifier = if (topBarAlpha != null) {
-                Modifier.graphicsLayer { alpha = topBarAlpha().coerceIn(0f, 1f) }
+                Modifier.graphicsLayer {
+                    val v = topBarAlpha().coerceIn(0f, 1f)
+                    alpha = v
+                }
             } else Modifier) {
             LowFrostedTopBar(
                 title = title,
@@ -230,7 +233,7 @@ private fun BlurredTopBar(
     title: String,
     onBack: (() -> Unit)?,
     actions: (@Composable RowScope.() -> Unit)?,
-    alpha: (() -> Float)? = null,
+    alphaProvider: (() -> Float)? = null,
 ) {
     val blurSupported = isRuntimeShaderSupported()
     val colors = BlurDefaults.blurColors(
@@ -239,8 +242,8 @@ private fun BlurredTopBar(
         ),
     )
     Box(
-        modifier = if (alpha != null) {
-            Modifier.graphicsLayer { this.alpha = alpha().coerceIn(0f, 1f) }
+        modifier = if (alphaProvider != null) {
+            Modifier.graphicsLayer { alpha = alphaProvider().coerceIn(0f, 1f) }
         } else Modifier,
     ) {
         if (blurSupported) {

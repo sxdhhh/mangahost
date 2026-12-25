@@ -53,7 +53,12 @@ jobs:
         working-directory: bandcomic
         run: |
           npm i -g yarn@1.22.22
-          yarn install --frozen-lockfile
+          # --ignore-scripts：跳过 pngquant-bin 的 postinstall。
+          # 它的 install.js 会从 GitHub Releases 下载预编译包，CI 上常被 503
+          # (Backend.max_conn reached) 打回，接着改从源码编译又缺 libimagequant.h，
+          # 直接把整个 rpk job 搞红。pngquant 只在手动 `yarn compress:png` 时用到，
+          # 构建/发布（yarn run release）完全不走它，所以跳过 scripts 是安全的。
+          yarn install --frozen-lockfile --ignore-scripts
       - name: Build RPK (release)
         working-directory: bandcomic
         run: yarn run release

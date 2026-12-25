@@ -1,6 +1,7 @@
 package dev.mangahost.app.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
@@ -72,12 +73,12 @@ object CoverTransition {
     var target: Rect? by mutableStateOf(null)
 
     /** 唯一进度源；由 MangahostShell 创建并绑定。 */
-    var anim: Animatable<Float>? = null
+    var anim: Animatable<Float, AnimationVector1D>? = null
 
     /** 当前进度（0..1）。**只在绘制期读**（graphicsLayer / Canvas）以免逐帧重组。 */
     val progress: Float get() = anim?.value ?: 0f
 
-    fun bind(a: Animatable<Float>) {
+    fun bind(a: Animatable<Float, AnimationVector1D>) {
         anim = a
     }
 
