@@ -142,6 +142,12 @@ object PythonRuntime {
         val chosen = pickFreePort()
         port = chosen
         workDir = repoDir
+        // 入口模块名：bandcomic 的 8 个源都是 cloud-functions/backend.py；
+        // 但存在「聚合源」这种入口为 cloud-functions/aggregator.py 的仓库
+        // （日志：ModuleNotFoundError: No module named 'backend'）。
+        // 按仓库实际内容解析，不再写死 backend。
+        val appModule = resolveAppModule(repoDir, entry)
+        AppLog.i(TAG, "入口模块：$appModule（entry=$entry）")
 
         // bootstrap：把仓库目录与 cloud-functions 加进 sys.path，导入 backend.app，
         // 再显式 app.run(host=127.0.0.1, port=$PORT)。
@@ -161,7 +167,12 @@ object PythonRuntime {
             append("sys.path.insert(0, d); ")
             append("sys.path.insert(0, os.path.join(d, 'cloud-functions')); ")
             append("os.chdir(d); ")
-            append("from backend import app; ")
+            append("from $appModule import app; ")
+            // 聚合源把「启动子源」放在 boot()：被 import 时不执行（只有 __main__ 里跑）。
+            // 这里统一在后台线程调用一次，普通源没有 boot 就跳过。
+            append("import threading as _th; ")
+            append("_m = __import__('$appModule'); ")
+            append("hasattr(_m, 'boot') and _th.Thread(target=_m.boot, daemon=True).start(); ")
             // 绑 0.0.0.0：直连（preferBridge=false）时手表要访问「手机 LAN 地址:端口」，
             // 只绑 127.0.0.1 会 Connection refused。本机回调走 127.0.0.1 仍可达。
             append("app.run(host='0.0.0.0', port=int(os.environ['PORT']), ")
@@ -251,6 +262,34 @@ object PythonRuntime {
         }
         try { conn.responseCode } finally { conn.disconnect() }
     }.getOrDefault(-1)
+
+    /**
+     * 解析仓库的 Flask app 模块名（放在 cloud-functions/ 下的 .py）。
+     *
+     * 顺序：
+     *  1. `cloud-functions/backend.py` 存在 → backend（bandcomic 全部源的约定）
+     *  2. 入口同名的模块（如入口是 `cloud-functions/aggregator.py` → aggregator）
+     *  3. 从 index.py 里解析 `from X import app`
+     *  4. 兜底 backend
+     */
+    private fun resolveAppModule(repoDir: File, entry: String): String {
+        if (File(repoDir, "cloud-functions/backend.py").isFile) return "backend"
+        val stem = entry.substringAfterLast('/').removeSuffix(".py")
+        if (stem.isNotEmpty() && stem != "index" && File(repoDir, "cloud-functions/$stem.py").isFile) {
+            return stem
+        }
+        val idx = File(repoDir, "index.py")
+        if (idx.isFile) {
+            val found = runCatching {
+                Regex("from\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+import\\s+app").find(idx.readText())
+                    ?.groupValues?.getOrNull(1)
+            }.getOrNull()
+            if (!found.isNullOrEmpty() && File(repoDir, "cloud-functions/$found.py").isFile) return found
+        }
+        // 入口本身就是 cloud-functions/xxx.py 且没有 index.py 的情况
+        if (stem.isNotEmpty() && File(repoDir, "cloud-functions/$stem.py").isFile) return stem
+        return "backend"
+    }
 
     private fun waitFor(p: Process, t: Long, unit: TimeUnit): Boolean =
         runCatching { p.waitFor(t, unit) }.getOrDefault(false)
