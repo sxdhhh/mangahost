@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "updated": "2026-12-25",
+  "comment": "MangaHost 仓库清单（远端可热更新）。sources 里每项对应一个仓库；owner=GitHub 用户/组织，repo=仓库名，branch=默认分支；enabled=false 表示暂不启用。",
+  "sources": [
+    {
+      "id": "mangahost-sources",
+      "title": "聚合源（哔哩哔哩 / MangaDex / 腾讯动漫 / 包子漫画）",
+      "language": "python",
+      "runnable": true,
+      "sourceKey": null,
+      "desc": "多源聚合器：一个服务托管所有可用子源，/config 一次给全；release 自动更新",
+      "branch": "main",
+      "owner": "sxdhhh",
+      "repo": "mangahost-sources",
+      "enabled": true
+    },
+    {
+      "id": "RESTful-bilibili-manga-api",
+      "title": "哔哩哔哩漫画",
+      "language": "python",
+      "runnable": true,
+      "sourceKey": "bilibili",
+      "desc": "B 站漫画 API（Flask，内置 Python）",
+      "branch": "main",
+      "owner": "bandcomic",
+      "repo": "RESTful-bilibili-manga-api",
+      "enabled": true
+    },
+    {
+      "id": "RESTful-mangadex-api",
+      "title": "MangaDex",
+      "language": "python",
+      "runnable": true,
+      "sourceKey": "mangadex",
+      "desc": "MangaDex API（Flask，内置 Python）",
+      "branch": "master",
+      "owner": "bandcomic",
+      "repo": "RESTful-mangadex-api",
+      "enabled": true
+    },
+    {
+      "id": "RESTful-QQComic-api",
+      "title": "腾讯动漫",
+      "language": "python",
+      "runnable": true,
+      "sourceKey": "qqcomic",
+      "desc": "腾讯动漫 API（Flask，内置 Python）",
+      "branch": "main",
+      "owner": "bandcomic",
+      "repo": "RESTful-QQComic-api",
+      "enabled": true
+    },
+    {
+      "id": "RESTful-bzmanga-api",
+      "title": "包子漫画",
+      "language": "python",
+      "runnable": true,
+      "sourceKey": "bzmanga",
+      "desc": "包子漫画 API（自写，Flask，内置 Python）",
+      "branch": "main",
+      "owner": "sxdhhh",
+      "repo": "RESTful-bzmanga-api",
+      "enabled": true
+    },
+    {
+      "id": "RESTful-kuaikan-manga-api",
+      "title": "快看漫画",
+      "language": "python",
+      "runnable": true,
+      "sourceKey": "kuaikan",
+      "desc": "快看漫画 API（章节上游 403，暂不可用）",
+      "branch": "main",
+      "owner": "bandcomic",
+      "repo": "RESTful-kuaikan-manga-api",
+      "enabled": false
+    },
+    {
+      "id": "RESTful-jmcomic-api",
+      "title": "JMComic",
+      "language": "python",
+      "runnable": true,
+      "sourceKey": "jmcomic",
+      "desc": "JMComic API（章节上游 502/风控，暂不可用）",
+      "branch": "main",
+      "owner": "bandcomic",
+      "repo": "RESTful-jmcomic-api",
+      "enabled": false
+    },
+    {
+      "id": "RESTful-copymanga-api",
+      "title": "拷贝漫画",
+      "language": "python",
+      "runnable": true,
+      "sourceKey": "copymanga",
+      "desc": "拷贝漫画 API（上游 TLS 断连，不可用）",
+      "branch": "main",
+      "owner": "bandcomic",
+      "repo": "RESTful-copymanga-api",
+      "enabled": false
+    },
+    {
+      "id": "RESTful-ehentai-api",
+      "title": "E-Hentai",
+      "language": "python",
+      "runnable": true,
+      "sourceKey": "ehentai",
+      "desc": "E-Hentai API（上游超时，不可用）",
+      "branch": "main",
+      "owner": "bandcomic",
+      "repo": "RESTful-ehentai-api",
+      "enabled": false
+    }
+  ]
+}

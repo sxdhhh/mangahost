@@ -76,7 +76,7 @@ object HostOrchestrator {
      */
     fun startOneClick(ctx: Context, repoId: String, mode: SourceMode) {
         if (state is State.Fetching || state is State.Starting) return
-        val info = Repositories.byId(repoId)
+        val info = RepoCatalog.byId(repoId)
         if (info == null) {
             state = State.Failed("未知仓库：$repoId")
             return

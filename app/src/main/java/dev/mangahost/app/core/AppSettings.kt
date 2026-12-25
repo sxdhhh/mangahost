@@ -175,7 +175,7 @@ object AppSettings {
         specState = runCatching { ThemeColorSpec.valueOf(sp.getString(KEY_SPEC, null) ?: "") }
             .getOrDefault(ThemeColorSpec.Spec2025)
         repoState = sp.getString(KEY_REPO, null)
-            ?.takeIf { id -> Repositories.ALL.any { it.id == id } }
+            ?.takeIf { id -> RepoCatalog.repos.any { it.id == id } }
             ?: Repositories.DEFAULT.id
         sourceState = runCatching { HostOrchestrator.SourceMode.valueOf(sp.getString(KEY_SOURCE, null) ?: "") }
             .getOrDefault(HostOrchestrator.SourceMode.OFFICIAL)

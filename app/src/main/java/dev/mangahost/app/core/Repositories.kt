@@ -13,18 +13,42 @@ package dev.mangahost.app.core
  * `runnable`：是否能在本 App 内置运行时里直接启动（现在全部为 true）。
  */
 data class RepoInfo(
-    val id: String,          // 仓库名（bandcomic 下）
+    val id: String,          // 仓库标识（本地目录名 / 清单里的 id）
     val title: String,       // 界面展示名
     val language: String,    // node / python
     val runnable: Boolean,   // 能否内置运行时启动
     val sourceKey: String?,  // 对应的 venera 源 key（venera-source 用它聚合）
     val desc: String,
     val branch: String = "main",  // 默认分支（mangadex 是 master，其余是 main）
+    /** GitHub owner（默认 bandcomic；自己的仓库填 sxdhhh）。 */
+    val owner: String = Repositories.DEFAULT_OWNER,
+    /** GitHub 仓库名（默认与 id 相同）。 */
+    val repo: String = id,
+    /** 是否启用（catalog 里 disabled 的不显示/不启动）。 */
+    val enabled: Boolean = true,
 )
 
 object Repositories {
-    /** 作者 8 个仓库（与 GitHub 上 bandcomic 组织一一对应）。 */
+    /** 默认 GitHub owner（bandcomic 作者的仓库）。 */
+    const val DEFAULT_OWNER = "bandcomic"
+
+    /**
+     * 内置默认仓库列表（远端 catalog.json 拉不到时的兜底）。
+     *
+     * 第一项是**聚合源**（mangahost-sources）：一个进程托管所有可用子源，
+     * 由 sxdhhh 的仓库发布 release，App 自动检测更新。
+     */
     val ALL: List<RepoInfo> = listOf(
+        RepoInfo(
+            id = "mangahost-sources",
+            title = "聚合源（哔哩哔哩 / MangaDex / 腾讯动漫 / 包子漫画）",
+            language = "python",
+            runnable = true,
+            sourceKey = null,
+            desc = "多源聚合器：一个服务托管所有可用子源，/config 一次给全",
+            owner = "sxdhhh",
+            repo = "mangahost-sources",
+        ),
         RepoInfo(
             id = "RESTful-venera-source",
             title = "venera-source（多源聚合）",

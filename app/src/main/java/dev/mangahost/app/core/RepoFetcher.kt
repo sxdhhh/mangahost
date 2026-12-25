@@ -27,14 +27,23 @@ import java.util.zip.ZipInputStream
  */
 object RepoFetcher {
     private const val TAG = "RepoFetcher"
+    /** 默认 owner（bandcomic）；具体仓库用 [RepoInfo.owner] 覆盖。 */
     private const val ORG = "bandcomic"
+    /** `.fetched` 里 release 版本的记号前缀（`rel:v1.2.3`）。 */
+    private const val RELEASE_PREFIX = "rel:"
+
+    private fun ownerOf(repoId: String): String =
+        RepoCatalog.byId(repoId)?.owner?.ifBlank { ORG } ?: ORG
+
+    private fun repoNameOf(repoId: String): String =
+        RepoCatalog.byId(repoId)?.repo?.ifBlank { repoId } ?: repoId
 
     /** 查 sha 失败的 repo 冷却（key=repoId|o|m → 失败时刻），5 分钟内不再重试。 */
     private val shaFailAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** 直连 codeload。 */
     private fun directUrl(repoId: String, branch: String): String =
-        "https://codeload.github.com/$ORG/$repoId/zip/refs/heads/$branch"
+        "https://codeload.github.com/${ownerOf(repoId)}/${repoNameOf(repoId)}/zip/refs/heads/$branch"
 
     /** 镜像（返回 200 的两个）。 */
     private val MIRRORS = listOf(
@@ -52,11 +61,11 @@ object RepoFetcher {
     )
 
     private fun mirrorUrl(mirrorBase: String, repoId: String, branch: String): String =
-        "$mirrorBase/$ORG/$repoId/archive/refs/heads/$branch.zip"
+        "$mirrorBase/${ownerOf(repoId)}/${repoNameOf(repoId)}/archive/refs/heads/$branch.zip"
 
     /** 该仓库要试的分支：配置的分支在前，另一分支兜底。 */
     private fun branchesOf(repoId: String): List<String> {
-        val primary = Repositories.byId(repoId)?.branch ?: "main"
+        val primary = RepoCatalog.byId(repoId)?.branch ?: "main"
         val other = if (primary == "main") "master" else "main"
         return listOf(primary, other)
     }
@@ -111,8 +120,96 @@ object RepoFetcher {
      *  - 本地没记过 sha（旧标记）→ 补记当前远端 sha，不重拉；
      *  - sha 变了 → 删目录重新拉（[ensure] 会走下载），成功后记录新 sha。
      */
+    /**
+     * release 通道（用户要求 2026-12-25）：
+     * 「软件自动检测我漫画源仓库的 release 包，有更新就拉取，没更新就不拉」。
+     *
+     * 判据：release 的 `tag_name` 与本地记录的版本号对比（本地存成 `rel:<tag>`）。
+     *  - 仓库有 release 且带 zip 资产 → 走 release（优先）；
+     *  - 没 release / 没资产 → 回退到原来的「git 分支 sha」通道。
+     *
+     * @return true 表示走了 release 通道（无论有没有更新）；false 表示该仓库没有 release，交给旧逻辑
+     */
+    private fun ensureByRelease(ctx: Context, repoId: String, mirror: Boolean): Boolean? {
+        val rel = fetchLatestRelease(repoId, mirror) ?: return null
+        val dir = RepoStore.repoDir(ctx, repoId)
+        val localTag = RepoStore.localSha(ctx, repoId)?.takeIf { it.startsWith(RELEASE_PREFIX) }
+            ?.removePrefix(RELEASE_PREFIX)
+        if (RepoStore.isFetched(ctx, repoId) && localTag == rel.tag) {
+            AppLog.i(TAG, "release 无更新（$repoId @${rel.tag}），不拉取")
+            return true
+        }
+        AppLog.i(
+            TAG,
+            "release 有更新：$repoId（${localTag ?: "未拉取"} → ${rel.tag}），开始拉取…",
+        )
+        val backup = File(dir.absolutePath + ".old")
+        if (backup.exists()) backup.deleteRecursively()
+        if (dir.exists()) dir.renameTo(backup)
+        val urls = buildList {
+            rel.assetUrl?.let { add(it) }
+            // 镜像兜底（release 资产走 github.com/releases/download）
+            if (mirror) MIRRORS.forEach { m -> rel.assetUrl?.let { add(m + "/" + it.substringAfter("github.com/")) } }
+            else MIRRORS.forEach { m -> rel.assetUrl?.let { add(m + "/" + it.substringAfter("github.com/")) } }
+        }
+        for (u in urls) {
+            if (fetchOne(ctx, repoId, dir, u)) {
+                RepoStore.markFetched(ctx, repoId, RELEASE_PREFIX + rel.tag)
+                AppLog.i(TAG, "✓ release 拉取成功：$repoId @${rel.tag}")
+                backup.deleteRecursively()
+                return true
+            }
+        }
+        // 失败回滚
+        if (backup.exists()) {
+            if (dir.exists()) dir.deleteRecursively()
+            backup.renameTo(dir)
+            AppLog.w(TAG, "release 拉取失败，已恢复旧副本：$repoId")
+        }
+        return RepoStore.isFetched(ctx, repoId)
+    }
+
+    /** release 元信息。 */
+    private data class ReleaseMeta(val tag: String, val assetUrl: String?, val assetName: String?)
+
+    /** 查最新 release（GitHub API；失败返回 null，不抛）。 */
+    private fun fetchLatestRelease(repoId: String, mirror: Boolean): ReleaseMeta? {
+        val owner = ownerOf(repoId)
+        val repo = repoNameOf(repoId)
+        val bases = if (mirror) {
+            API_MIRRORS.map { it + "https://api.github.com/repos" } + "https://api.github.com/repos"
+        } else listOf("https://api.github.com/repos")
+        for (base in bases) {
+            val url = "$base/$owner/$repo/releases/latest"
+            val text = runCatching { String(download(url, 15_000)) }.getOrNull() ?: continue
+            val obj = runCatching { org.json.JSONObject(text) }.getOrNull() ?: continue
+            val tag = obj.optString("tag_name", "").trim()
+            if (tag.isEmpty()) continue
+            var assetUrl: String? = null
+            var assetName: String? = null
+            val arr = obj.optJSONArray("assets")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val a = arr.optJSONObject(i) ?: continue
+                    val nm = a.optString("name", "")
+                    if (nm.endsWith(".zip")) {
+                        assetUrl = a.optString("browser_download_url", "").ifEmpty { null }
+                        assetName = nm
+                        break
+                    }
+                }
+            }
+            return ReleaseMeta(tag, assetUrl, assetName)
+        }
+        return null
+    }
+
     fun ensureWithUpdateCheck(ctx: Context, repoId: String, mirror: Boolean = false): File? {
         val dir = RepoStore.repoDir(ctx, repoId)
+        // ① 先看有没有 release（有就按 release 版本判断，没更新就不拉）
+        runCatching { ensureByRelease(ctx, repoId, mirror) }.getOrNull()?.let { handled ->
+            if (handled) return if (RepoStore.isFetched(ctx, repoId)) dir else null
+        }
         if (!RepoStore.isFetched(ctx, repoId)) {
             // 首次：常规范拉取
             return ensure(ctx, repoId, mirror)
@@ -154,8 +251,17 @@ object RepoFetcher {
     }
 
     /** 查询上游分支最新 commit sha（GitHub API；失败返回 null，不抛）。 */
-    /** 对外：查上游最新 sha（供全源检查 / UI 显示）。 */
-    fun remoteSha(repoId: String, mirror: Boolean = false): String? = fetchRemoteSha(repoId, mirror)
+    /**
+     * 对外：查上游最新版本标识（供全源检查 / UI 显示）。
+     *
+     * 优先 release（返回 `rel:<tag>`，与 [ensureByRelease] 写入的本地记号同格式），
+     * 没有 release 再回落到 git 分支 sha（旧通道）。
+     */
+    fun remoteSha(repoId: String, mirror: Boolean = false): String? {
+        val rel = runCatching { fetchLatestRelease(repoId, mirror) }.getOrNull()
+        if (rel != null && rel.assetUrl != null) return RELEASE_PREFIX + rel.tag
+        return fetchRemoteSha(repoId, mirror)
+    }
 
     /** 上游是否有更新：本地无记录 / 记录不同 → true；远端不可达 → null（未知）。 */
     fun hasUpdate(ctx: Context, repoId: String, mirror: Boolean = false): Boolean? {
@@ -184,7 +290,7 @@ object RepoFetcher {
         if (now - (shaFailAt[failKey] ?: 0L) < 5 * 60_000L) return null
         for (b in branches) {
             for (base in apiBases) {
-                val url = "$base/$ORG/$repoId/commits/$b"
+                val url = "$base/${ownerOf(repoId)}/${repoNameOf(repoId)}/commits/$b"
                 val sha = runCatching {
                     val text = String(download(url, 20_000))
                     Regex("[0-9a-f]{40}").find(text)?.value

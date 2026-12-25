@@ -64,5 +64,5 @@ object RepoStore {
 
     /** 已拉取的仓库列表。 */
     fun fetchedRepos(ctx: Context): List<String> =
-        Repositories.ALL.map { it.id }.filter { isFetched(ctx, it) }
+        RepoCatalog.repos.map { it.id }.filter { isFetched(ctx, it) }
 }

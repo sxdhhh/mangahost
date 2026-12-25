@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mangahost.app.core.AppLog
+import dev.mangahost.app.core.RepoCatalog
 import dev.mangahost.app.core.Repositories
 import dev.mangahost.app.core.AppSettings
 import dev.mangahost.app.core.HostOrchestrator
@@ -109,7 +110,7 @@ fun HomePage(modifier: Modifier = Modifier) {
             val contextRepo = LocalContext.current
             var fetchedVersion by remember { mutableIntStateOf(0) }
             val fetched = remember(fetchedVersion) {
-                Repositories.ALL.filter { dev.mangahost.app.core.RepoStore.isFetched(contextRepo, it.id) }
+                RepoCatalog.repos.filter { dev.mangahost.app.core.RepoStore.isFetched(contextRepo, it.id) }
             }
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
                 Column(
@@ -123,7 +124,7 @@ fun HomePage(modifier: Modifier = Modifier) {
                         color = MiuixTheme.colorScheme.onSurfaceContainer,
                     )
                     Column {
-                        for (r in Repositories.ALL) {
+                        for (r in RepoCatalog.repos) {
                             val isFetched = fetched.any { it.id == r.id }
                             val isSelected = AppSettings.selectedRepoId == r.id
                             val rowBg by animateColorAsState(

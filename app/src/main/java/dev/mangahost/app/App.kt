@@ -33,7 +33,17 @@ class App : Application() {
             .onFailure { AppLog.w("ImageCache", "初始化失败：${it.message}") }
         AppLog.i("App", "mangahost 启动")
         installCrashHandler()
-        dev.mangahost.app.core.RepoUpdater.autoCheck(this)
+        // 仓库清单：先读缓存（同步，保证 UI 立刻有列表），再后台拉远端（阿里云 → GitHub）
+        dev.mangahost.app.core.RepoCatalog.init(this)
+        Thread {
+            runCatching { dev.mangahost.app.core.RepoCatalog.refresh() }
+                .onFailure { AppLog.w("RepoCatalog", "刷新失败：${it.message}") }
+            // 清单更新后再做全源检查（只查不拉）
+            runCatching { dev.mangahost.app.core.RepoUpdater.autoCheck(this) }
+        }.apply { isDaemon = true; name = "catalog-refresh" }.start()
+        // 启动时自动起「上次选择的仓库」的服务（用户要求）
+        runCatching { dev.mangahost.app.core.AutoStart.onAppLaunch(this) }
+            .onFailure { AppLog.w("AutoStart", "自动启动失败：${it.message}") }
     }
 
     /**

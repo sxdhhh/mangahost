@@ -66,7 +66,7 @@ object RepoUpdater {
     private suspend fun checkAll(ctx: Context) {
         lastError = null
         val mirror = AppSettings.sourceMode.mirror
-        val all = Repositories.ALL.map { it.id }
+        val all = RepoCatalog.repos.filter { it.enabled }.map { it.id }
         val out = HashMap<String, Boolean?>()
         for (id in all) {
             val remote = RepoFetcher.remoteSha(id, mirror)

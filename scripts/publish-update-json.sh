@@ -58,3 +58,11 @@ if [ -f announcement.json ]; then
 fi
 sshpass -p "$ALIYUN_PASS" ssh -F /dev/null -o StrictHostKeyChecking=no \
   "$ALIYUN" "chmod 644 $ALIYUN_DIR/*.json && ls -l $ALIYUN_DIR"
+
+# 仓库清单（仓库根 catalog.json）——App「仓库列表」从阿里云优先拉它
+if [ -f catalog.json ]; then
+  sshpass -p "$ALIYUN_PASS" scp -F /dev/null -o StrictHostKeyChecking=no \
+    catalog.json "$ALIYUN:$ALIYUN_DIR/catalog.json"
+  sshpass -p "$ALIYUN_PASS" ssh -F /dev/null -o StrictHostKeyChecking=no \
+    "$ALIYUN" "chmod 644 $ALIYUN_DIR/catalog.json && ls -l $ALIYUN_DIR/catalog.json"
+fi
