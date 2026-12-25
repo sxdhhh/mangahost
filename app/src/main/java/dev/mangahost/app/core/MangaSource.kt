@@ -70,7 +70,10 @@ object MangaSourceLoader {
         val name = raw.optString("name", "").trim()
         if (name.isEmpty()) return null
         val apiRaw = raw.optString("apiUrl", "").trim()
-        val api = if (apiRaw.startsWith("http://") || apiRaw.startsWith("https://")) apiRaw.trimEnd('/') else base
+        // /config 的 apiUrl 可以带路径前缀（聚合源就是 <base>/s/<key>），必须保留；
+        // 之前这里把 apiUrl 直接丢掉写死 base，结果所有请求打到聚合器根路径 → 404
+        // （日志：GET /search/一人之下/1 404，应为 GET /s/bzmanga/search/一人之下/1）。
+        val api = resolveApi(apiRaw, base)
         val detail = raw.optString("detailPath", "")
         val photo = raw.optString("photoPath", "")
         val search = raw.optString("searchPath", "")
@@ -80,13 +83,31 @@ object MangaSourceLoader {
         return MangaSource(
             key = key,
             name = name,
-            apiUrl = base,
+            apiUrl = api,
             detailPath = detail,
             photoPath = photo,
             searchPath = search,
             type = raw.optString("type", "").ifEmpty { null },
             idType = raw.optString("idType", "").ifEmpty { null },
         )
+    }
+
+    /**
+     * 归一化 apiUrl：保留 /config 里返回的**路径前缀**（聚合器是 `/s/<key>`），
+     * 但把 scheme+host+port 统一换成当前访问到的 [base]（避免 /config 里写死回环地址
+     * 在局域网访问时不可达）。
+     */
+    private fun resolveApi(apiRaw: String, base: String): String {
+        val raw = apiRaw.trimEnd('/')
+        if (raw.isEmpty()) return base
+        if (!raw.startsWith("http://") && !raw.startsWith("https://")) return base
+        val baseNoSlash = base.trimEnd('/')
+        return runCatching {
+            val u = java.net.URL(raw)
+            val b = java.net.URL(baseNoSlash)
+            val path = u.path?.trimEnd('/') ?: ""
+            "${b.protocol}://${b.authority}$path"
+        }.getOrDefault(baseNoSlash)
     }
 
     /** 路径必须 `/` 开头、非 `//`，且包含必需的占位符（bandcomic `validateSourceConfig` 同口径）。 */

@@ -136,7 +136,7 @@ object DeployedSources {
                 MangaSource(
                     key = key,
                     name = name,
-                    apiUrl = base,
+                    apiUrl = resolveApi(raw.optString("apiUrl", ""), base),
                     detailPath = detail,
                     photoPath = photo,
                     searchPath = search,
@@ -146,6 +146,20 @@ object DeployedSources {
             )
         }
         return out
+    }
+
+    /** 保留 /config 里 apiUrl 的路径前缀（聚合器 /s/<key>），主机统一用 base。 */
+    private fun resolveApi(apiRaw: String, base: String): String {
+        val raw = apiRaw.trim().trimEnd('/')
+        val baseNoSlash = base.trimEnd('/')
+        if (raw.isEmpty()) return baseNoSlash
+        if (!raw.startsWith("http://") && !raw.startsWith("https://")) return baseNoSlash
+        return runCatching {
+            val u = java.net.URL(raw)
+            val b = java.net.URL(baseNoSlash)
+            val path = u.path?.trimEnd('/') ?: ""
+            "${b.protocol}://${b.authority}$path"
+        }.getOrDefault(baseNoSlash)
     }
 
     private fun valid(path: String, placeholder: String): Boolean {
