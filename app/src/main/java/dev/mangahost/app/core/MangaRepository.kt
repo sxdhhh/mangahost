@@ -98,7 +98,13 @@ object MangaRepository {
                         if (v.isNotEmpty()) tags.add(v)
                     }
                 }
-                val totalChapters = obj.optInt("total_chapters", 1).coerceAtLeast(1)
+                // 字段缺失 → 1（老源可能不返回该字段，按单章处理）；
+                // 字段明确是 0 → 就按 0 处理，绝不改写成 1。
+                // 否则详情页会凭空多出一个「第 1 话」，点进去必然 404。
+                // （日志：章节图失败（BZManga · yirenzhixiayirenzhixiayuanzhumanhua-michengzi））
+                val totalChapters = if (obj.has("total_chapters")) {
+                    obj.optInt("total_chapters", 0).coerceAtLeast(0)
+                } else 1
                 ComicDetail(
                     comicId = obj.optString("item_id", comicId).ifEmpty { comicId },
                     name = obj.optString("name", "").ifEmpty { "未命名" },

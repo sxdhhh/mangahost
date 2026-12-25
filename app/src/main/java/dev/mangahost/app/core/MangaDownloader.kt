@@ -153,7 +153,12 @@ object MangaDownloader {
             AppLog.w(TAG, "详情失败：${task.name}")
             return
         }
-        val all = (1..detail.totalChapters.coerceAtLeast(1)).toList()
+        if (detail.totalChapters <= 0) {
+            updateState(task, DownloadTask.State.FAILED, error = "该漫画没有可下载章节")
+            AppLog.w(TAG, "没有章节可下载：${task.name}（${task.comicId}）")
+            return
+        }
+        val all = (1..detail.totalChapters).toList()
         val chapters = (onlyChapters?.filter { it in all } ?: all).ifEmpty { all }
         updateState(task, DownloadTask.State.RUNNING, totalChapters = all.size)
         var totalPages = 0

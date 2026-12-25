@@ -222,7 +222,9 @@ fun MangaDetailPage(
                         Button(
                             onClick = {
                                 detail?.let { d ->
-                                    onRead(d.totalChapters.coerceAtLeast(1), chapterTitles[d.totalChapters] ?: "")
+                                    if (d.totalChapters > 0) {
+                                        onRead(d.totalChapters, chapterTitles[d.totalChapters] ?: "")
+                                    }
                                 }
                             },
                             modifier = Modifier.weight(1f),
@@ -323,6 +325,16 @@ fun MangaDetailPage(
                             color = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )
+                    }
+                    if (d.totalChapters <= 0) {
+                        item(key = "noChapters") {
+                            MiuixText(
+                                text = "该漫画在源端还没有章节（上游返回空章节列表）",
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            )
+                        }
                     }
                     items((1..d.totalChapters).toList(), key = { it }) { ch ->
                         ChapterRow(

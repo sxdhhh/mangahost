@@ -265,7 +265,8 @@ object WatchUploader {
         if (d == null) { addLog("详情失败：$comicId"); return false }
         snapshot = snapshot.copy(title = d.name)
         val sessionId = "mh_" + System.currentTimeMillis() + "_" + (0..9999).random()
-        val totalChapters = d.totalChapters.coerceAtLeast(1)
+        if (d.totalChapters <= 0) { addLog("该漫画没有可上传章节：${d.name}"); return false }
+        val totalChapters = d.totalChapters
         if (totalChapters > 1) {
             val chapters = ArrayList<Pair<Int, ChapterImages>>()
             for (ch in 1..totalChapters) {

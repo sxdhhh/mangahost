@@ -82,7 +82,12 @@ fun MangaReaderPage(
         val src = list?.firstOrNull { it.key == sourceKey }
         if (src == null) { error = "找不到源：$sourceKey"; return@LaunchedEffect }
         var r = MangaRepository.chapterImages(src, comicId, chapter)
-        if (r.isFailure) r = MangaRepository.chapterImages(src, comicId, chapter)
+        // 只在「网络类失败」时重试一次；HTTP 404 是源明确说「没这章」，
+        // 重试只会让同一请求在日志里刷 4~6 遍（本次日志实录）。
+        val msg = r.exceptionOrNull()?.message ?: ""
+        if (r.isFailure && !msg.contains("HTTP 404") && !msg.contains("HTTP 400")) {
+            r = MangaRepository.chapterImages(src, comicId, chapter)
+        }
         r.fold(
             onSuccess = { ci -> urls = ci.urls; error = null },
             onFailure = { e ->
