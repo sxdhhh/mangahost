@@ -141,6 +141,34 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "发布版本：$name (versionCode $code)"
 
+      # APK 里的 BuildConfig.VERSION_NAME 必须等于真正发布的 tag，否则
+      # UpdateCenter 的 isNewerThanCurrent 里 `tag == currentVersionName` 永远不成立
+      # （APK 报 N19，tag 是 N19-pre.99）→ 装完最新版还会一直提示「发现新版本 N19-pre.99」。
+      # 这里复刻 release job 的 Decide release kind 判定，把预发布后缀写进 version.properties。
+      - name: Stamp pre-release tag into version.properties (must match release tag)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.ver.outputs.name }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          set -e
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: token $GH_TOKEN" \
+            "${{ github.api_url }}/repos/${{ github.repository }}/releases/tags/$VERSION_NAME")
+          if [ "$code" = "200" ]; then
+            echo "该代号的正式版已发布（tag $VERSION_NAME 存在）→ versionName 保持 $VERSION_NAME"
+            exit 0
+          fi
+          want_final="${{ inputs.final }}"
+          case "$COMMIT_MSG" in *"[release]"*) want_final=true ;; esac
+          if [ "$want_final" = "true" ]; then
+            echo "本次发正式版 → versionName 保持 $VERSION_NAME"
+            exit 0
+          fi
+          pre_tag="${VERSION_NAME}-pre.${{ github.run_number }}"
+          sed -i "s/^versionName=.*/versionName=${pre_tag}/" version.properties
+          echo "预发布 → version.properties versionName=${pre_tag}"
+          cat version.properties | tail -2
+
       - name: Build release APK (R8/minify)
         run: ./gradlew assembleRelease --stacktrace --build-cache
 

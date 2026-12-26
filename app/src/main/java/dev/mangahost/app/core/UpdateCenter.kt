@@ -200,14 +200,30 @@ object UpdateCenter {
             if (relN > curN) return true
             if (relN < curN) return false
             if (tag == currentVersionName) return false
-            // 同一 N 代号：
-            //  - 当前是预发布、release 是正式版 → 应该提示升级（N7-pre.84 → N7）
-            //  - release 是预发布（且 tag 不同）→ 提示（N7-pre.84 → N7-pre.85）
-            //  - 当前是正式版 → 不再推同 N 的任何版本
-            if (isPrereleaseTag(currentVersionName) && !isPrereleaseTag(tag)) return true
-            return isPrereleaseTag(tag)
+            val curPre = isPrereleaseTag(currentVersionName)
+            val relPre = isPrereleaseTag(tag)
+            // 当前是预发布、release 是正式版 → 该升级（N19-pre.99 → N19）
+            if (curPre && !relPre) return true
+            // 当前带 pre 后缀 → 按 pre 序号比（N19-pre.99 → N19-pre.100 才算新）
+            if (curPre && relPre) return preNumber(tag) > preNumber(currentVersionName)
+            // 当前是裸 N（没 pre 后缀）：可能是正式版，也可能是旧 CI 发的预发布 APK
+            // （旧 CI 不把 -pre.N 写进 version.properties，APK 里只能报 N19）。
+            // 这种旧 APK 必须能收到下一条预发布 → 保持旧语义（relPre 即可提示）。
+            // 新 CI 已把真 tag 写进 versionName，所以新包装完 tag == versionName → 不再弹。
+            return relPre
         }
         return parseVersionCode(tag) > currentVersionCode
+    }
+
+    /**
+     * 预发布序号：`N19-pre.99` → 99；取不到 → 0。
+     *
+     * 预发布之间必须按序号比大小，否则 `N19-pre.90` 和 `N19-pre.99`
+     * 在 [versionRank] 里同分（都被当作「N19 的预发布」），选哪个看列表顺序。
+     */
+    private fun preNumber(tag: String): Int {
+        val m = Regex("-(?:pre|preview|beta|rc)[._-]?(\\d+)").find(tag) ?: return 0
+        return m.groupValues.getOrNull(1)?.toIntOrNull() ?: 0
     }
 
     /** 公告是否该弹（版本变了或没静音过）。 */
@@ -273,8 +289,13 @@ object UpdateCenter {
     private fun versionRank(tag: String): Int {
         val n = nSeriesOf(tag)
         return if (n != null) {
-            val base = 1_000_000 + n * 10
-            if (isPrereleaseTag(tag)) base else base + 5
+            // 每个 N 代号占 1_000_000 档：`base + 999_999` ＝ 正式版（最高），
+            // `base + pre序号` ＝ 预发布（pre.99 < pre.100，序号不会与正式版撞车）。
+            val base = n.toLong() * 1_000_000L
+            val rank = if (isPrereleaseTag(tag)) {
+                base + preNumber(tag).coerceIn(0, 999_998).toLong()
+            } else base + 999_999L
+            return rank.coerceIn(0L, 2_000_000_000L).toInt()
         } else parseVersionCode(tag)
     }
 
