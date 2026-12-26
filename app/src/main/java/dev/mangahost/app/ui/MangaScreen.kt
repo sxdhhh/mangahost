@@ -71,6 +71,7 @@ import dev.mangahost.app.core.MangaSource
 import dev.mangahost.app.core.MangaSourceLoader
 import dev.mangahost.app.core.MangaStore
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -150,7 +151,17 @@ fun MangaScreen(
                     return@collect
                 }
                 state = MangaUiState.Bootstrapping(url)
-                val sources = MangaSourceLoader.load(url) ?: emptyList()
+                // 聚合器的 /config 在子源没起完时是「等」或 503；这里再加一层重试：
+                // 只要 Ready 了就一直试到有源为止（最多 ~60s），避免把「还在启动」
+                // 误判成「还没有运行中的漫画源」并停在那里不再刷。
+                var sources = emptyList<MangaSource>()
+                var tries = 0
+                while (tries < 12) {
+                    sources = MangaSourceLoader.load(url) ?: emptyList()
+                    if (sources.isNotEmpty()) break
+                    tries++
+                    kotlinx.coroutines.delay(5000)
+                }
                 if (sources.isEmpty()) {
                     state = MangaUiState.NoSource
                     return@collect

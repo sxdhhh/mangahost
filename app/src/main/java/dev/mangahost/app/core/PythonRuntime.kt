@@ -234,8 +234,22 @@ object PythonRuntime {
         AppLog.i(TAG, "内置 python 已停止")
     }
 
-    /** 等就绪：探 /config 或 /health（200 即就绪）。 */
-    fun awaitReady(timeoutMs: Long = 40_000, probePath: String = "/"): Boolean {
+    /**
+     * 等就绪。
+     *
+     * `strictConfig = true`（聚合源路径）：探 `/config` 并要求 **200**。
+     * 因为聚合器有「启动门」—— 子源还没起完时 /config 返回 503 / 或挂着等，
+     * 只有真拿到配置才算就绪（以前看 `/` 的 404 就当就绪，于是拿到空配置，
+     * 界面直接显示「还没有运行中的漫画源」且不再重试）。
+     *
+     * `strictConfig = false`（单源）：探 `/`，**200..499 都算就绪** ——
+     * 这些 Flask 源没有 `/` 路由，探 `/` 会 404，旧逻辑会等满 40s 超时。
+     */
+    fun awaitReady(
+        timeoutMs: Long = 40_000,
+        probePath: String = "/",
+        strictConfig: Boolean = false,
+    ): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         var last = -1
         while (System.currentTimeMillis() < deadline) {
@@ -244,10 +258,12 @@ object PythonRuntime {
                 return false
             }
             last = probe(probePath)
-            // ★ 2026-12-20：这些 Flask 源没有 `/` 路由 → 探 `/` 返回 404，旧判定
-            // （200..399）永远不成立 → 明明已监听却等满 40s 报超时。
-            // 只要拿到 HTTP 响应（含 404/405）就算端口已 listen。
-            if (last in 200..499) return true
+            if (strictConfig) {
+                if (last == 200) return true
+            } else {
+                // 只要拿到 HTTP 响应（含 404/405）就算端口已 listen。
+                if (last in 200..499) return true
+            }
             runCatching { Thread.sleep(500) }
         }
         AppLog.e(TAG, "等待就绪超时（${timeoutMs}ms），最后返回=$last")

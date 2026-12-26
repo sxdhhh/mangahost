@@ -60,6 +60,11 @@ class MainActivity : ComponentActivity() {
         // 更新中心 / 应用设置初始化（需要 BuildConfig 版本号）
         UpdateCenter.init(applicationContext, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
         dev.mangahost.app.core.AppSettings.init(applicationContext)
+        // 自动启动「上次选择的仓库」的服务。
+        // 必须放在 AppSettings.init 之后：App.onCreate 里调它时 prefs 还没加载，
+        // selectedRepoId 只能读到默认值（用的不是上次选的仓库）。
+        runCatching { dev.mangahost.app.core.AutoStart.onAppLaunch(applicationContext) }
+            .onFailure { dev.mangahost.app.core.AppLog.w("AutoStart", "自动启动失败：${it.message}") }
 
         setContent {
             MangaHostTheme {

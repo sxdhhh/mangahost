@@ -174,7 +174,15 @@ object HostOrchestrator {
             return
         }
         AppLog.i(TAG, "等待 Python 服务就绪…")
-        if (!PythonRuntime.awaitReady(probePath = "/")) {
+        // 聚合源有启动门：/config 在子源起来前不会返 200，所以用严格判定探 /config。
+        // 单源（有 cloud-functions/backend.py）探 / 即可（这些源没有 / 路由，404 也算已监听）。
+        val isAggregator = File(dir, "cloud-functions/aggregator.py").isFile
+        val ok = if (isAggregator) {
+            PythonRuntime.awaitReady(probePath = "/config", strictConfig = true, timeoutMs = 60_000)
+        } else {
+            PythonRuntime.awaitReady(probePath = "/")
+        }
+        if (!ok) {
             state = State.Failed("Python 服务未就绪（超时）")
             return
         }

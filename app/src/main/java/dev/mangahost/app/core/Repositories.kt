@@ -91,28 +91,12 @@ object Repositories {
             desc = "B 站漫画 API（Flask，内置 Python）",
         ),
         RepoInfo(
-            id = "RESTful-kuaikan-manga-api",
-            title = "快看漫画",
-            language = "python",
-            runnable = true,
-            sourceKey = "kuaikan",
-            desc = "快看漫画 API（Flask，内置 Python）",
-        ),
-        RepoInfo(
             id = "RESTful-QQComic-api",
             title = "腾讯动漫",
             language = "python",
             runnable = true,
             sourceKey = "qqcomic",
             desc = "腾讯动漫 API（Flask，内置 Python）",
-        ),
-        RepoInfo(
-            id = "RESTful-ehentai-api",
-            title = "E-Hentai",
-            language = "python",
-            runnable = true,
-            sourceKey = "ehentai",
-            desc = "E-Hentai API（Flask，内置 Python）",
         ),
     )
 

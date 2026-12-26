@@ -41,9 +41,6 @@ class App : Application() {
             // 清单更新后再做全源检查（只查不拉）
             runCatching { dev.mangahost.app.core.RepoUpdater.autoCheck(this) }
         }.apply { isDaemon = true; name = "catalog-refresh" }.start()
-        // 启动时自动起「上次选择的仓库」的服务（用户要求）
-        runCatching { dev.mangahost.app.core.AutoStart.onAppLaunch(this) }
-            .onFailure { AppLog.w("AutoStart", "自动启动失败：${it.message}") }
     }
 
     /**

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-25",
+  "updated": "2026-12-26",
   "comment": "MangaHost 仓库清单（远端可热更新）。sources 里每项对应一个仓库；owner=GitHub 用户/组织，repo=仓库名，branch=默认分支；enabled=false 表示暂不启用。",
   "sources": [
     {
@@ -64,18 +64,6 @@
       "enabled": true
     },
     {
-      "id": "RESTful-kuaikan-manga-api",
-      "title": "快看漫画",
-      "language": "python",
-      "runnable": true,
-      "sourceKey": "kuaikan",
-      "desc": "快看漫画 API（章节上游 403，暂不可用）",
-      "branch": "main",
-      "owner": "bandcomic",
-      "repo": "RESTful-kuaikan-manga-api",
-      "enabled": false
-    },
-    {
       "id": "RESTful-jmcomic-api",
       "title": "JMComic",
       "language": "python",
@@ -93,23 +81,11 @@
       "language": "python",
       "runnable": true,
       "sourceKey": "copymanga",
-      "desc": "拷贝漫画 API（上游 TLS 断连，不可用）",
+      "desc": "拷贝漫画 API（2026-12-26 修复域名发现：探测验证 + 候选回退，实测全链路 200）",
       "branch": "main",
       "owner": "bandcomic",
       "repo": "RESTful-copymanga-api",
-      "enabled": false
-    },
-    {
-      "id": "RESTful-ehentai-api",
-      "title": "E-Hentai",
-      "language": "python",
-      "runnable": true,
-      "sourceKey": "ehentai",
-      "desc": "E-Hentai API（上游超时，不可用）",
-      "branch": "main",
-      "owner": "bandcomic",
-      "repo": "RESTful-ehentai-api",
-      "enabled": false
+      "enabled": true
     }
   ]
 }
