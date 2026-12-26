@@ -167,6 +167,71 @@ object DownloadStore {
     fun localCover(ctx: Context, sourceKey: String, comicId: String): File =
         File(comicDir(ctx, sourceKey, comicId), "cover.jpg")
 
+    /** 本地封面（存在且非空才返回，否则 null）。 */
+    fun localCoverOrNull(ctx: Context, sourceKey: String, comicId: String): File? {
+        val f = localCover(ctx, sourceKey, comicId)
+        return if (f.isFile && f.length() > 0L) f else null
+    }
+
+    /** 本地已下载的章节号（升序）。 */
+    fun localChapters(ctx: Context, sourceKey: String, comicId: String): List<Int> {
+        val dir = File(comicDir(ctx, sourceKey, comicId), "chapters")
+        if (!dir.isDirectory) return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isDirectory }
+            ?.mapNotNull { it.name.toIntOrNull() }
+            ?.filter { localPageCount(ctx, sourceKey, comicId, it) > 0 }
+            ?.sorted()
+            ?: emptyList()
+    }
+
+    /**
+     * 从本地 meta.json 还原 [ComicDetail]（离线看详情用）。
+     *
+     * 下载时 [MangaDownloader.saveMeta] 把源返回的 detail 全量落盘（含 chapterTitles），
+     * 所以没网 / 没源时也能把详情页铺出来。
+     */
+    fun localDetail(ctx: Context, sourceKey: String, comicId: String): ComicDetail? = runCatching {
+        val f = File(comicDir(ctx, sourceKey, comicId), "meta.json")
+        if (!f.isFile || f.length() <= 0L) return@runCatching null
+        val o = JSONObject(f.readText())
+        val tags = ArrayList<String>()
+        o.optJSONArray("tags")?.let { a ->
+            for (i in 0 until a.length()) {
+                val v = a.optString(i, "").trim()
+                if (v.isNotEmpty()) tags.add(v)
+            }
+        }
+        val titles = HashMap<Int, String>()
+        o.optJSONObject("chapterTitles")?.let { t ->
+            val k = t.keys()
+            while (k.hasNext()) {
+                val key = k.next()
+                key.toIntOrNull()?.let { titles[it] = t.optString(key, "") }
+            }
+        }
+        val localCh = localChapters(ctx, sourceKey, comicId)
+        val total = maxOf(o.optInt("total_chapters", 0), localCh.maxOrNull() ?: 0)
+        ComicDetail(
+            comicId = o.optString("comicId", comicId).ifEmpty { comicId },
+            name = o.optString("name", "").ifEmpty { comicId },
+            coverUrl = o.optString("coverUrl", "").ifEmpty { o.optString("cover", "") },
+            pageCount = o.optInt("page_count", 0),
+            totalChapters = total,
+            views = o.optString("views", ""),
+            tags = tags,
+            author = o.optString("author", ""),
+            description = o.optString("description", ""),
+            status = o.optString("status", ""),
+            rate = o.optString("rate", ""),
+            region = o.optString("region", ""),
+            language = o.optString("language", ""),
+            updateTime = o.optString("time", ""),
+            rawJson = o.toString(),
+            chapterTitles = titles,
+        )
+    }.getOrNull()
+
     /** 清空下载记录（不删文件）。 */
     fun clearAll() { save(emptyList()) }
 

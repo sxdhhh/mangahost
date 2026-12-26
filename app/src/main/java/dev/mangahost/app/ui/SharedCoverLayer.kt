@@ -83,9 +83,11 @@ fun SharedCoverLayer() {
     val startH = with(density) { a.cover.height.toDp() }
     if (a.cover.width <= 0f || a.cover.height <= 0f) return
 
+    // 本地已下载的封面优先（离线也能显示）
+    val localCover = dev.mangahost.app.core.DownloadStore.localCoverOrNull(ctx, a.sourceKey, a.comicId)
     Box(Modifier.fillMaxSize()) {
         AsyncImage(
-            model = ImageCache.request(ctx, a.coverUrl),
+            model = localCover ?: ImageCache.request(ctx, a.coverUrl),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier

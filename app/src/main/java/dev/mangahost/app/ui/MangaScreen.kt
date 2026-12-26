@@ -749,6 +749,7 @@ private fun SharedTransitionScope.MangaResultsPhase(
                             item = item,
                             sharedScope = this@MangaResultsPhase,
                             avs = avs,
+                            sourceKey = state.currentKey,
                             onClick = { onOpenDetail(item) },
                         )
                     }
@@ -913,6 +914,7 @@ private fun SharedTransitionScope.MangaCard(
     item: ComicItem,
     sharedScope: SharedTransitionScope,
     avs: AnimatedVisibilityScope,
+    sourceKey: String = "",
     onClick: () -> Unit,
 ) {
     var cardRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
@@ -934,6 +936,7 @@ private fun SharedTransitionScope.MangaCard(
                             coverUrl = item.coverUrl,
                             card = c,
                             cover = cv,
+                            sourceKey = sourceKey,
                         ),
                     )
                 }

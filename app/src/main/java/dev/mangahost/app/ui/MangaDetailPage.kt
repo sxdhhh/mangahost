@@ -106,13 +106,27 @@ fun MangaDetailPage(
     var task by remember { mutableStateOf<DownloadTask?>(null) }
     var chapterTitles by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
 
-    // 拉源（按 sourceKey 从 /config 里找）
+    // 详情：**本地已下载优先**（离线也能看），没下载才去问源。
+    //
+    // 旧逻辑是「先找源 → 找不到源直接 error 返回」，于是下载到本地的漫画
+    // 在没网 / 没起源时连详情页都打不开。
     LaunchedEffect(sourceKey) {
+        task = DownloadStore.find(comicId, sourceKey)
+        // ① 本地 meta.json 能还原详情 → 先用它（离线可用）
+        val local = DownloadStore.localDetail(ctx, sourceKey, comicId)
+        if (local != null) {
+            detail = local
+            if (local.chapterTitles.isNotEmpty()) chapterTitles = local.chapterTitles
+        }
+        // ② 有源时再拉一次最新详情（成功则覆盖本地；失败保留本地）
         val base = (HostOrchestrator.state as? HostOrchestrator.State.Ready)?.localUrl
         val list = if (base != null) MangaSourceLoader.load(base) else null
         source = list?.firstOrNull { it.key == sourceKey }
         val src = source
-        if (src == null) { error = "找不到源：$sourceKey"; return@LaunchedEffect }
+        if (src == null) {
+            if (local == null) error = "找不到源：$sourceKey"
+            return@LaunchedEffect
+        }
         val r = MangaRepository.detail(src, comicId)
         r.fold(
             onSuccess = {
@@ -120,9 +134,8 @@ fun MangaDetailPage(
                 // 源在 detail 里带了完整章节目录，直接用真实章节名铺满列表（不再等点击才懒取）
                 if (it.chapterTitles.isNotEmpty()) chapterTitles = it.chapterTitles
             },
-            onFailure = { error = it.message ?: "拉取详情失败" },
+            onFailure = { if (local == null) error = it.message ?: "拉取详情失败" },
         )
-        task = DownloadStore.find(comicId, sourceKey)
     }
 
     // 任务状态轮询（下载进行中时刷新）
@@ -186,9 +199,10 @@ fun MangaDetailPage(
                                 }
                                 .clip(RoundedCornerShape(CoverTransition.DETAIL_COVER_CORNER_DP.dp)),
                         ) {
-                            if (coverUrl.isNotEmpty()) {
+                            val localCover = DownloadStore.localCoverOrNull(ctx, sourceKey, comicId)
+                            if (localCover != null || coverUrl.isNotEmpty()) {
                                 AsyncImage(
-                                    model = ImageCache.request(ctx, coverUrl),
+                                    model = localCover ?: ImageCache.request(ctx, coverUrl),
                                     contentDescription = title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -257,11 +271,15 @@ fun MangaDetailPage(
                             onClick = {
                                 detail?.let { d ->
                                     if (d.totalChapters > 0) {
-                                        // 不再永远跳最后一话（那正好是上游最容易 404 的一话）。
                                         // 有进度就接着上次读，没进度从第 1 话开始。
                                         val saved = MangaStore.readProgress(sourceKey, comicId)
                                             .coerceIn(1, d.totalChapters)
-                                        val target = if (saved > 0) saved else 1
+                                        var target = if (saved > 0) saved else 1
+                                        // 离线兜底：目标话没下载、但别的已下载 → 跳到已下载的那一话
+                                        if (DownloadStore.localPageCount(ctx, sourceKey, comicId, target) <= 0) {
+                                            val localCh = DownloadStore.localChapters(ctx, sourceKey, comicId)
+                                            if (localCh.isNotEmpty()) target = localCh.first()
+                                        }
                                         onRead(target, chapterTitles[target] ?: "")
                                     }
                                 }
@@ -382,7 +400,10 @@ fun MangaDetailPage(
                             downloaded = DownloadStore.localPageCount(ctx, sourceKey, comicId, ch) > 0,
                             onClick = {
                                 val t2 = chapterTitles[ch]
-                                if (t2 != null) {
+                                // 本地已下载 → 直接进阅读页（不需要源，离线也能看）
+                                if (DownloadStore.localPageCount(ctx, sourceKey, comicId, ch) > 0) {
+                                    onRead(ch, t2 ?: "第 $ch 话")
+                                } else if (t2 != null) {
                                     onRead(ch, t2)
                                 } else {
                                     val src = source
@@ -393,15 +414,7 @@ fun MangaDetailPage(
                                                 chapterTitles = chapterTitles + (ch to ci.title)
                                                 onRead(ch, ci.title)
                                             }
-                                            r.onFailure {
-                                                // 源不可用但本地已有页 → 仍可进入阅读页看已下载部分
-                                                if (DownloadStore.localPageCount(ctx, sourceKey, comicId, ch) > 0) {
-                                                    onRead(ch, "第 $ch 话")
-                                                }
-                                            }
                                         }
-                                    } else if (DownloadStore.localPageCount(ctx, sourceKey, comicId, ch) > 0) {
-                                        onRead(ch, "第 $ch 话")
                                     }
                                 }
                             },

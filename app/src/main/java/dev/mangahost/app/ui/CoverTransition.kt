@@ -64,6 +64,8 @@ object CoverTransition {
         val coverUrl: String,
         val card: Rect,
         val cover: Rect,
+        /** 源 key：用于找本地已下载的封面（离线时优先本地）。 */
+        val sourceKey: String = "",
     )
 
     /** 当前正在做共享元素动画的卡片锚点；null = 不在动画中。 */

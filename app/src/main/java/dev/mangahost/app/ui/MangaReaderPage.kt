@@ -75,15 +75,31 @@ fun MangaReaderPage(
     val ratios = remember { mutableStateMapOf<Int, Float>() }
     val listState = rememberLazyListState()
 
-    // 拉源（本地）+ 章节图 URL；失败重取一次（token 过期 404）
+    // 章节图：**本地已下载优先**（离线也能看），没下载才去问源。
+    //
+    // 旧逻辑是「先找源 → 找不到源直接 error 返回」，于是下载到本地的漫画
+    // 在没网 / 没起源时根本打不开（用户：下载到本地的漫画要联网和有源才能看）。
     LaunchedEffect(comicId, sourceKey, chapter, reloadKey) {
         error = null
         // 一进阅读页就记住进度，详情页「继续阅读」据此跳回这里
         MangaStore.setReadProgress(sourceKey, comicId, chapter)
+
+        // ① 本地有页 → 直接用本地（urls 留空串，ReaderPageImage 会拿 localPage 文件）
+        val localCount = DownloadStore.localPageCount(ctx, sourceKey, comicId, chapter)
+        if (localCount > 0) {
+            urls = List(localCount) { "" }
+            error = null
+            return@LaunchedEffect
+        }
+
+        // ② 本地没有 → 才需要源
         val base = (HostOrchestrator.state as? HostOrchestrator.State.Ready)?.localUrl
         val list = if (base != null) MangaSourceLoader.load(base) else null
         val src = list?.firstOrNull { it.key == sourceKey }
-        if (src == null) { error = "找不到源：$sourceKey"; return@LaunchedEffect }
+        if (src == null) {
+            error = "这一话没有下载到本地，且当前没有运行中的源（$sourceKey）"
+            return@LaunchedEffect
+        }
         var r = MangaRepository.chapterImages(src, comicId, chapter)
         // 只在「网络类失败」时重试一次；HTTP 404 是源明确说「没这章」，
         // 重试只会让同一请求在日志里刷 4~6 遍（本次日志实录）。
@@ -93,16 +109,7 @@ fun MangaReaderPage(
         }
         r.fold(
             onSuccess = { ci -> urls = ci.urls; error = null },
-            onFailure = { e ->
-                // 拉不到章节 URL（断网 / 源挂了）→ 用本地已下载的页兜底
-                val localCount = DownloadStore.localPageCount(ctx, sourceKey, comicId, chapter)
-                if (localCount > 0) {
-                    urls = List(localCount) { "" }
-                    error = null
-                } else {
-                    error = e.message ?: "拉取章节图失败"
-                }
-            },
+            onFailure = { e -> error = e.message ?: "拉取章节图失败" },
         )
     }
 
