@@ -81,6 +81,44 @@ object AstroBoxApi {
         baseUrl = url.trim().trimEnd('/').ifEmpty { DEFAULT_BASE }
     }
 
+    /**
+     * 生成 Ed25519 密钥对。
+     *
+     * ——2026-12-27：部分系统（实测荣耀 MagicOS）的 KeyPairGenerator 在**没调 `initialize()`**
+     * 时直接 `generateKeyPair()` 会抛 `IllegalStateException: Not initialized`（页面表现成
+     * 「配对异常：Not initialized」）。所以这里显式 initialize。
+     *
+     * 注意密钥长度：EdDSA 只接受 **255**（不是 256），传 256 会抛
+     * `IllegalArgumentException: EdDSA only supports key size 255`。
+     * 有的实现不认密钥长度参数（initialize(int) 抛 IAE）→ 退到不带参数的 initialize()，
+     * 再退到只调 generateKeyPair()（旧行为，兼容本就正常的系统）。
+     */
+    private fun generateEd25519(): java.security.KeyPair {
+        var last: Throwable? = null
+        // 若干次尝试：算法名（Ed25519 / EdDSA）× provider（默认 → 逐个 provider）
+        val algs = listOf("Ed25519", "EdDSA")
+        for (alg in algs) {
+            val gen = runCatching { KeyPairGenerator.getInstance(alg) }.getOrNull() ?: continue
+            runCatching { gen.initialize(255, java.security.SecureRandom()) }
+                .recoverCatching { gen.initialize(255) }
+            runCatching { gen.generateKeyPair() }
+                .onSuccess { return it }
+                .onFailure { last = it }
+        }
+        for (alg in algs) {
+            for (pv in java.security.Security.getProviders()) {
+                val gen = runCatching { KeyPairGenerator.getInstance(alg, pv.name) }.getOrNull()
+                    ?: continue
+                runCatching { gen.initialize(255, java.security.SecureRandom()) }
+                    .recoverCatching { gen.initialize(255) }
+                runCatching { gen.generateKeyPair() }
+                    .onSuccess { return it }
+                    .onFailure { last = it }
+            }
+        }
+        throw last ?: IllegalStateException("没有可用的 Ed25519 provider")
+    }
+
     /** 读取 / 创建 ed25519 凭据（指纹 = sha256(pub) 十六进制）。 */
     private fun ensureKeys(): Triple<String, String, String> {
         val p = prefs ?: error("AstroBoxApi 未初始化")
@@ -88,9 +126,7 @@ object AstroBoxApi {
         var priv = p.getString(KEY_PRIV, null)
         var fp = p.getString(KEY_FP, null)
         if (pub == null || priv == null || fp == null) {
-            // Android 的 Ed25519 KeyPairGenerator 在 API 33+ 可用；低版本用 JDK provider
-            val gen = KeyPairGenerator.getInstance("Ed25519")
-            val kp = gen.generateKeyPair()
+            val kp = generateEd25519()
             val pubBytes = kp.public.encoded
             // x509 SubjectPublicKeyInfo 末 32 字节是公钥原始字节
             val rawPub = pubBytes.takeLast(32).toByteArray()
