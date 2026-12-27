@@ -140,7 +140,11 @@ fun AstroBoxPage(onBack: () -> Unit) {
                             Button(
                                 onClick = {
                                     AstroBoxApi.setBaseUrl(baseInput)
-                                    scope.launch { AstroBoxApi.startPairing(); AstroBoxApi.refreshDevices() }
+                                    scope.launch {
+                                        // 配对失败时不要再去 refreshDevices：它会用
+                                        // 「拉设备失败：HTTP 0」把配对真正的失败原因盖掉
+                                        if (AstroBoxApi.startPairing()) AstroBoxApi.refreshDevices()
+                                    }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = phase != AstroBoxApi.Phase.WAITING_APPROVAL,

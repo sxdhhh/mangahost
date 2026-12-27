@@ -191,8 +191,18 @@ object AstroBoxApi {
 
     /** 拉设备列表（需要 token）。 */
     suspend fun refreshDevices(): Boolean = withContext(Dispatchers.IO) {
+        if (!hasToken()) {
+            phase = Phase.IDLE
+            phaseMessage = "尚未配对：请先点「开始配对」，在 AstroBox 里点允许"
+            return@withContext false
+        }
         runCatching {
             val r = authRequest("GET", "/v2/devices")
+            if (r.first == -1) {
+                phase = Phase.IDLE
+                phaseMessage = "尚未配对：请先点「开始配对」，在 AstroBox 里点允许"
+                return@withContext false
+            }
             if (r.first != 200) {
                 phaseMessage = "拉设备失败：HTTP ${r.first} ${r.second.take(100)}"
                 return@withContext false
@@ -212,7 +222,14 @@ object AstroBoxApi {
             phase = Phase.PAIRED
             phaseMessage = "已配对（${list.size} 个设备）"
             true
-        }.getOrElse { false }
+        }.getOrElse {
+            phase = Phase.ERROR
+            // 连不上 AstroBox 本地 API：手机后台把 AstroBox 杀了 / 没开 / 端口不对
+            phaseMessage = "拉设备失败：${it.javaClass.simpleName}: ${it.message}\n" +
+                "（AstroBox 需在后台运行并监听 $baseUrl；国产系统可能已把它清掉）"
+            AppLog.w(TAG, "refreshDevices exception: ${it.message}")
+            false
+        }
     }
 
     /**
@@ -307,8 +324,17 @@ object AstroBoxApi {
         return code to text
     }
 
+    /** 是否已有配对 token（有 token 才能调 /v2/devices 这类需要鉴权的接口）。 */
+    fun hasToken(): Boolean = prefs?.getString(KEY_TOKEN, null) != null
+
+    /**
+     * 带 Bearer 的请求。
+     * 无 token 时返回 `-1 to ""`（**不是 HTTP 状态码**），调用方要区分「未配对」和真正的网络失败。
+     * 之前这里返回 `0`，UI 把 `0` 当成 HTTP 状态码直接打印，于是页面上永远只看到
+     * 「拉设备失败：HTTP 0」，真正的原因（连不上 AstroBox / 被拒 / 超时）全被盖掉了。
+     */
     private fun authRequest(method: String, path: String, body: ByteArray? = null, contentType: String? = null): Pair<Int, String> {
-        val token = prefs?.getString(KEY_TOKEN, null) ?: return 0 to ""
+        val token = prefs?.getString(KEY_TOKEN, null) ?: return -1 to ""
         val conn = (URL(baseUrl + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 10000; readTimeout = 30000
